@@ -301,13 +301,14 @@ export function AdventureScreen({
           {state.players.map((p) => (
             <span
               key={p.id}
-              className={`shell-player ${p.id === acting ? "acting" : ""} ${p.eliminated ? "out" : ""}`}
+              className={`shell-player ${p.id === acting ? "acting" : ""} ${p.eliminated ? "out" : ""} ${state.players.length > 3 && p.id !== acting ? "dot" : ""}`}
               style={{ borderColor: p.id === acting ? playerColor(p.id) : undefined }}
               title={`${p.name} · ${a.faction(p.faction)}`}
             >
               <i style={{ background: playerColor(p.id) }} />
-              {p.name}
-              {local(p.id) && <em> · {s.you}</em>}
+              {/* With many players only the one acting keeps a name; the others show as coloured dots. */}
+              {(state.players.length <= 3 || p.id === acting) && p.name}
+              {!hotseat && local(p.id) && <em> · {s.you}</em>}
             </span>
           ))}
         </div>

@@ -97,7 +97,8 @@
 .shell-players {
   display: flex;
   gap: 6px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  align-items: center;
   max-width: 460px;
 }
 .shell-player {
@@ -114,6 +115,9 @@
   width: 9px;
   height: 9px;
   border-radius: 50%;
+}
+.shell-player.dot {
+  padding: 6px;
 }
 .shell-player.acting {
   color: var(--sh-text);
