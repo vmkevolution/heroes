@@ -89,7 +89,7 @@ export function App() {
         {screen.kind === "join" && (
           <JoinScreen room={screen.room} onJoin={(name) => play({ kind: "guest", room: screen.room, name })} />
         )}
-        {screen.kind === "game" && <GameScreen key={screen.key} mode={screen.mode} onHost={host} />}
+        {screen.kind === "game" && <GameScreen key={screen.key} mode={screen.mode} onHost={host} onExit={() => setScreen({ kind: "home" })} />}
       </main>
       <footer className="footer">{t.ruleRef}</footer>
     </div>

@@ -4,6 +4,7 @@ import { cardsEn, cardsFr } from "./i18n-cards.ts";
 import { netEn, netFr } from "./i18n-net.ts";
 import { aiEn, aiFr } from "./i18n-ai.ts";
 import { scEn, scFr, townEn, townFr } from "./i18n-scenario.ts";
+import { shellEn, shellFr } from "./i18n-shell.ts";
 
 export type Lang = "fr" | "en";
 
@@ -81,6 +82,7 @@ const fr = {
   ai: aiFr,
   sc: scFr,
   town: townFr,
+  shell: shellFr,
 };
 
 const en: typeof fr = {
@@ -157,6 +159,7 @@ const en: typeof fr = {
   ai: aiEn,
   sc: scEn,
   town: townEn,
+  shell: shellEn,
 };
 
 export type Messages = typeof fr;

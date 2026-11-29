@@ -33,11 +33,14 @@ export function TownScreen({
   player,
   act,
   onClose,
+  inline = false,
 }: {
   state: AdventureState;
   player: Player;
   act: (a: AdventureAction) => void;
   onClose: () => void;
+  /** Shown as the Town tab of the game frame instead of a pop-up. */
+  inline?: boolean;
 }) {
   const { t } = useI18n();
   const c = t.cards;
@@ -60,7 +63,7 @@ export function TownScreen({
   };
 
   return (
-    <div className="town-screen-backdrop" onClick={onClose}>
+    <div className={inline ? "town-screen-inline" : "town-screen-backdrop"} onClick={inline ? undefined : onClose}>
       <div className="town-screen" onClick={(e) => e.stopPropagation()} role="dialog" aria-label={c.townOf(player.name)}>
         <header className="town-screen-head">
           <div>
@@ -89,7 +92,7 @@ export function TownScreen({
               </span>
             ))}
           </div>
-          <button className="btn ghost" onClick={onClose} aria-label={w.close}>
+          <button className="btn ghost" onClick={onClose} aria-label={w.close} hidden={inline}>
             ✕
           </button>
         </header>
