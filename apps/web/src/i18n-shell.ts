@@ -75,6 +75,15 @@ export const shellFr = {
   journal: "Journal",
   decision: "Décision en attente",
   minimap: "Mini-carte : clique pour y aller",
+  handLimit: "Limite de main",
+  handHidden: "Ta main est cachée. Clique « Montrer ma main » quand tu es seul devant l'écran.",
+  deckHint: "face cachée",
+  discardHint: "visible de tous",
+  removedTitle: "Retirées du jeu",
+  removedHint: "ne reviendront pas",
+  playedTitle: "Jouées ce tour",
+  emptyPile: "Vide.",
+  nothingPlayed: "Rien pour l'instant.",
 };
 
 export const shellEn: typeof shellFr = {
@@ -152,4 +161,13 @@ export const shellEn: typeof shellFr = {
   journal: "Log",
   decision: "Decision pending",
   minimap: "Minimap: click to go there",
+  handLimit: "Hand limit",
+  handHidden: "Your hand is hidden. Click “Show my hand” when nobody else is looking.",
+  deckHint: "face down",
+  discardHint: "visible to all",
+  removedTitle: "Removed from the game",
+  removedHint: "won't come back",
+  playedTitle: "Played this turn",
+  emptyPile: "Empty.",
+  nothingPlayed: "Nothing yet.",
 };

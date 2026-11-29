@@ -312,3 +312,17 @@ describe("Playing cards (p. 22–27)", () => {
     expect(() => play(s, { type: "play-card", player: "p1", handIndex: 0, option: 0, target: boar.uid })).toThrow(/one Spell/);
   });
 });
+
+describe("Removed cards pile", () => {
+  it("keeps cards removed from the hand so the interface can show them", async () => {
+    const { removeFromHand } = await import("./cardplay.ts");
+    const s = edit(fresh(), (d) => {
+      const p = d.players[0]!;
+      p.hand = ["spell:fireball", "stat:attack"];
+      removeFromHand(d, p, 0);
+    });
+    const p = s.players[0]!;
+    expect(p.hand).toEqual(["stat:attack"]);
+    expect(p.removed).toEqual(["spell:fireball"]);
+  });
+});

@@ -88,6 +88,7 @@ export function removeFromHand(state: AdventureState, p: Player, index: number):
   const card = p.hand[index];
   if (!card) throw new IllegalAction("no such card in hand");
   p.hand.splice(index, 1);
+  (p.removed ??= []).push(card);
   log(state, { type: "remove-card", player: p.id, card });
   return card;
 }

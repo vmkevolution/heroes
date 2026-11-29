@@ -138,16 +138,21 @@ export function HandPanel({
   act,
   context,
   title,
+  big = false,
+  initialSelected = null,
 }: {
   state: AdventureState;
   player: Player;
   act: (a: AdventureAction) => void;
   context: HandContext;
   title?: string;
+  /** Large cards, for the Hero and cards tab. */
+  big?: boolean;
+  initialSelected?: number | null;
 }) {
   const { t } = useI18n();
   const c = t.cards;
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(initialSelected);
   const level = playerLevel(state, player.id);
   const card = selected !== null ? player.hand[selected] : undefined;
   return (
@@ -167,7 +172,7 @@ export function HandPanel({
       {player.hand.length === 0 ? (
         <p className="muted">{c.noCards}</p>
       ) : (
-        <div className="card-row">
+        <div className={`card-row ${big ? "big" : ""}`}>
           {player.hand.map((h, i) => (
             <CardThumb key={`${h}-${i}`} card={h} selected={selected === i} onClick={() => setSelected(selected === i ? null : i)} />
           ))}

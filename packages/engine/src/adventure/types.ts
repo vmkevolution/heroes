@@ -55,6 +55,8 @@ export interface Player {
   deck: string[];
   hand: string[];
   discard: string[];
+  /** Cards removed from the game (Trading Post, Faerie Ring, cards that say so): shown as the "removed" pile. */
+  removed?: string[];
   /** The one Permanent card in play (p. 22). */
   permanent: string | null;
   /** Expert Effects used this Round (p. 24). */

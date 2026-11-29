@@ -42,6 +42,7 @@ import { CardText, describeOp, HandPanel, ManualPanel, RefreshBox, SearchBox, To
 import { cardInfo, cardSide } from "@heroes/engine";
 import { getHero as heroCard, getTile, getTown } from "@heroes/data";
 import { Minimap } from "./shell/Minimap.tsx";
+import { HeroTab } from "./shell/HeroTab.tsx";
 import { WorldMap3D, type FieldHighlight, type MapPick } from "./shell/WorldMap3D.tsx";
 import { TownScreen } from "./TownScreen.tsx";
 
@@ -80,6 +81,7 @@ export function AdventureScreen({
   const [menuOpen, setMenuOpen] = useState(false);
   const [legend, setLegend] = useState(false);
   const [hideHand, setHideHand] = useState(false);
+  const [handPick, setHandPick] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState(0);
   const [focusHex, setFocusHex] = useState<Hex | null>(null);
   const recenter = (h: Hex | null = null) => {
@@ -475,41 +477,7 @@ export function AdventureScreen({
           </main>
         )}
         {tab === "hero" && (
-          <main className="shell-page shell-hero">
-            <section className="panel hero-sheet">
-              {shownHero && (
-                <>
-                  <img src={assetImage(heroCard(viewer.hero).image) ?? ""} alt={heroCard(viewer.hero).name} />
-                  <h2>{heroCard(viewer.hero).name}</h2>
-                  <p>
-                    {a.level} {heroLevel(state, shownHero)} · {totalMp(shownHero)} {s.mp} · {a.morale} : {a.moraleValue(viewer.morale)}
-                  </p>
-                </>
-              )}
-              <h3>{s.army}</h3>
-              <div className="army-row">
-                {viewer.army.map((u, i) => (
-                  <span key={i} className="army-chip" title={`${unitName(u.unitId)} (${getVariant(u.unitId, u.variant).label})`}>
-                    {cardImage(u.unitId, u.variant) && <img src={cardImage(u.unitId, u.variant)!} alt="" />}
-                    <span>
-                      {unitName(u.unitId)} <em>{getVariant(u.unitId, u.variant).label}</em>
-                    </span>
-                  </span>
-                ))}
-              </div>
-            </section>
-            <section className="hero-cards">
-              {error && <p className="error">{error}</p>}
-              {hideHand ? (
-                <div className="panel">
-                  <p className="muted">{s.hideHand}</p>
-                </div>
-              ) : (
-                <HandPanel state={state} player={viewer} act={act} context={{ combat: null, side: null, unitNames: new Map() }} />
-              )}
-              {myTurnHere && <ManualPanel player={me} act={act} />}
-            </section>
-          </main>
+          <HeroTab state={state} player={viewer} act={act} canAct={myTurnHere && viewer.id === me.id} hidden={hideHand} pick={handPick} error={error} />
         )}
       </div>
 
@@ -555,7 +523,10 @@ export function AdventureScreen({
                   key={`${c}-${i}`}
                   className="fan-card"
                   style={{ transform: `translateY(${Math.abs(i - (n - 1) / 2) * 6}px) rotate(${r}deg)` }}
-                  onClick={() => setTab("hero")}
+                  onClick={() => {
+                    setHandPick(i);
+                    setTab("hero");
+                  }}
                   aria-label={hideHand ? "?" : cardInfo(c).name}
                 >
                   {art ? <img src={art} alt="" /> : <span>{hideHand ? "?" : cardInfo(c).name}</span>}
@@ -575,6 +546,10 @@ export function AdventureScreen({
             <button className="pile" onClick={() => setTab("hero")}>
               <span className="pile-card">{viewer.discard.length && !hideHand ? <img src={cardArt(viewer.discard[viewer.discard.length - 1]!) ?? ""} alt="" /> : null}</span>
               {s.discard} <b>{viewer.discard.length}</b>
+            </button>
+            <button className="pile" onClick={() => setTab("hero")}>
+              <span className="pile-card" />
+              {s.removed} <b>{viewer.removed?.length ?? 0}</b>
             </button>
           </div>
           <button className="btn primary end-turn" disabled={!myTurnHere} onClick={() => act({ type: "end-turn" })}>
