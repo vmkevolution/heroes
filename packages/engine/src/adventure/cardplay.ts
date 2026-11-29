@@ -6,6 +6,11 @@ import { IllegalAction } from "../combat/engine.ts";
 import type { Side } from "../combat/types.ts";
 import { shuffle } from "./dice.ts";
 import { cardInfo, type CardInfo, type DeckName, type Effect } from "./cards.ts";
+import { getSpell } from "@heroes/data";
+import { spellDiscards, spellPowerModifier, SPELL_TARGETING } from "../combat/spells.ts";
+import { fieldAt } from "./engine.ts";
+import { hexDistance, sameHex, type Hex } from "./hex.ts";
+import { categoryOf } from "./locations.ts";
 import { changeMorale, gain, gainMp, getHero, getPlayer, levelFor, log } from "./core.ts";
 import type { AdventureAction, AdventureState, CombatContext, Hero, Player, PlayerId, Task } from "./types.ts";
 
@@ -239,6 +244,12 @@ function spellState(ctx: CombatContext, side: Side, round: number) {
   return s;
 }
 
+/** Map Spells: where the Hero goes, or which Mine changes hands (resolved by adventure/engine.ts). */
+export interface MapSpellResult {
+  move?: { heroId: string; to: Hex };
+  mine?: Hex;
+}
+
 /** Power a card gives when played to empower a Spell (p. 26): its +Power effect, or +1 for any Spell. */
 function powerOf(info: CardInfo, option: number): number {
   if (info.kind === "spell") return 1;
@@ -249,6 +260,7 @@ function powerOf(info: CardInfo, option: number): number {
 export interface PlayResult {
   /** Combat actions the engine must run for the card, in order. */
   combat: import("../combat/types.ts").CombatAction[];
+  map: MapSpellResult;
 }
 
 export function playCard(state: AdventureState, a: Extract<AdventureAction, { type: "play-card" }>): PlayResult {
@@ -301,13 +313,21 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
     throw new IllegalAction("no Expert Effect left this Round (p. 24)");
   }
 
-  const result: PlayResult = { combat: [] };
+  const result: PlayResult = { combat: [], map: {} };
   if (info.kind === "spell") {
     const school = info.school ?? a.school ?? null;
     if (p.permanent) {
       for (const e of cardInfo(p.permanent).options.flatMap((o) => o.effects ?? [])) {
         if (e.kind === "power" && e.school && e.school === school) power += e.n;
       }
+    }
+    if (ctx && side && ph.type === "combat") {
+      // Units on the board change the Power of a Spell (Pegasi, Elementals (Pack), Magi (Pack)).
+      const cph = ph.combat.phase;
+      const activation = cph.type === "activation" ? `${ph.combat.round}:${cph.uid}` : null;
+      const s0 = spellState(ctx, side, ph.combat.round);
+      power = Math.max(0, power + spellPowerModifier(ph.combat, side, school, activation !== null && s0.activation !== activation));
+      if (activation) s0.activation = activation;
     }
     if (power < opt.power) throw new IllegalAction(`this effect needs ${opt.power} Power (p. 26)`);
     if (ctx && side) {
@@ -334,6 +354,10 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
   log(state, { type: "play-card", player: p.id, card, option: a.option, automated: !!opt.effects, empower: empowerCards });
 
   for (const e of opt.effects ?? []) applyEffect(state, p, e, a, side, ctx, info.name, result);
+  // Familiars and Neutral Pegasi: the caster discards cards from hand (the last ones, unit cards).
+  if (info.kind === "spell" && ph.type === "combat" && side) {
+    for (let n = spellDiscards(ph.combat, side); n > 0 && p.hand.length > 0; n--) discardCard(p, p.hand.pop()!);
+  }
   return result;
 }
 
@@ -415,6 +439,98 @@ function applyEffect(
     case "spell-limit":
       if (ctx && side && combat) spellState(ctx, side, combat.round).limit += e.n;
       return;
+    case "cast":
+      castSpell(state, p, e.spell, e.tier, a, side, combat, out);
+      return;
+  }
+}
+
+function castSpell(
+  state: AdventureState,
+  p: Player,
+  id: string,
+  tier: number,
+  a: Extract<AdventureAction, { type: "play-card" }>,
+  side: Side | null,
+  combat: import("../combat/types.ts").CombatState | null,
+  out: PlayResult,
+) {
+  const spell = getSpell(id);
+  const targeting = SPELL_TARGETING[id];
+  if (targeting) {
+    if (!combat || !side) throw new IllegalAction("this Spell is cast during Combat");
+    const targets = a.targets ?? (a.target ? [a.target] : []);
+    if (targeting.answer) {
+      // Protection from … Magic and Magic Mirror answer the enemy Spell that just resolved.
+      const last = combat.lastSpell;
+      if (!last || last.side === side) throw new IllegalAction("play this right after an enemy Spell");
+      if (id.startsWith("protection_from_") && tier === 0 && last.cast.level !== "basic") throw new IllegalAction("only a Basic Spell at this Power");
+      if (id === "magic_mirror") {
+        const mine = (last.cast.targets ?? []).map((uid) => last.before.units.find((u) => u.uid === uid)).find((u) => u?.side === side);
+        if (!mine) throw new IllegalAction("Magic Mirror answers a Spell on one of your units");
+        if (targets.length === 0 && !a.spaces) throw new IllegalAction("choose a new target for the Spell");
+        out.combat.push({ type: "undo-spell", side, by: id, recast: { targets, spaces: a.spaces } });
+        return;
+      }
+      out.combat.push({ type: "undo-spell", side, by: id });
+      return;
+    }
+    const school = spell.school ?? a.school ?? null;
+    out.combat.push({
+      type: "spell",
+      side,
+      cast: { spell: id, tier, school, level: spell.level, targets, spaces: a.spaces, stat: a.stat },
+      source: spell.name,
+    });
+    if (id === "slayer") drawCards(state, p, 1); // "After resolving this attack, draw 1 card."
+    return;
+  }
+  // Map Spells.
+  if (state.phase.type !== "turn") throw new IllegalAction("Map Spells are cast on your Turn (p. 22)");
+  const hero = mainHero(state, p.id);
+  if (!hero) throw new IllegalAction("no Main Hero to cast this Spell");
+  const bonus = [0, 1, 2][tier] ?? 0;
+  switch (id) {
+    case "view_air":
+      gain(state, p.id, [{ gold: 3 }, { buildingMaterials: 2 }, { valuables: 1 }][tier] ?? { gold: 3 });
+      return;
+    case "fly":
+      hero.flying = true;
+      if (bonus) gainMp(state, hero, bonus);
+      return;
+    case "water_walk":
+      if (bonus) gainMp(state, hero, bonus);
+      return;
+    case "dimension_door": {
+      const to = a.hex;
+      if (!to) throw new IllegalAction("choose a Field");
+      const info = fieldAt(state, to);
+      if (!info || !info.tile.faceUp || hexDistance(hero.pos, to) > tier + 1 || hexDistance(hero.pos, to) === 0) throw new IllegalAction(`choose a Field up to ${tier + 1} away`);
+      if (categoryOf(info.field.location) === "blocked") throw new IllegalAction("the Hero cannot end the move on a blocked Field");
+      if (state.heroes.some((h) => h !== hero && h.owner === p.id && sameHex(h.pos, to))) throw new IllegalAction("another of your Heroes stands there");
+      out.map.move = { heroId: hero.id, to };
+      return;
+    }
+    case "town_portal": {
+      const to = a.hex;
+      const loc = to ? fieldAt(state, to)?.field.location : undefined;
+      if (!to || !(loc === "town" || loc === "settlement" || loc === "random_town") || state.marks[`${to.q},${to.r}`]?.flag !== p.id) {
+        throw new IllegalAction("choose a Town or Settlement you control");
+      }
+      if (state.heroes.some((h) => h !== hero && sameHex(h.pos, to))) throw new IllegalAction("a Hero stands there");
+      out.map.move = { heroId: hero.id, to };
+      if (bonus) gainMp(state, hero, bonus);
+      return;
+    }
+    case "view_earth": {
+      const to = a.hex;
+      const info = to ? fieldAt(state, to) : undefined;
+      const flag = to ? state.marks[`${to.q},${to.r}`]?.flag : undefined;
+      if (!to || info?.field.location !== "mine" || !flag || flag === p.id) throw new IllegalAction("choose an enemy Mine");
+      if (hexDistance(hero.pos, to) > tier + 1) throw new IllegalAction(`choose a Mine up to ${tier + 1} Fields away`);
+      out.map.mine = to;
+      return;
+    }
   }
 }
 

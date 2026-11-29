@@ -252,9 +252,9 @@ describe("Playing cards (p. 22–27)", () => {
       { kind: "draw", n: 1 },
     ]);
     expect(cardInfo("spell:lightning_bolt").options.map((o) => [o.power, o.effects])).toEqual([
-      [0, [{ kind: "damage", n: 2 }]],
-      [1, [{ kind: "damage", n: 3 }]],
-      [2, [{ kind: "damage", n: 4 }]],
+      [0, [{ kind: "cast", spell: "lightning_bolt", tier: 0 }]],
+      [1, [{ kind: "cast", spell: "lightning_bolt", tier: 1 }]],
+      [2, [{ kind: "cast", spell: "lightning_bolt", tier: 2 }]],
     ]);
     // Cards the engine cannot read are left to the players.
     expect(cardInfo("ability:diplomacy").options[0]!.effects).toBeNull();

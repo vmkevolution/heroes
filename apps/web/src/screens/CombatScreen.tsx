@@ -16,7 +16,7 @@ import {
   type CombatUnit,
   type Side,
 } from "@heroes/engine";
-import { getVariant } from "@heroes/data";
+import { getSpell, getVariant } from "@heroes/data";
 import { useI18n, type Messages } from "../i18n.tsx";
 import { cardImage, unitName } from "../cards.ts";
 import type { CombatConfig } from "./SetupScreen.tsx";
@@ -354,6 +354,15 @@ function InitiativeBar({ state, onHover }: { state: CombatState; onHover: (uid: 
   );
 }
 
+/** Spell ids in the log read as the card's name. */
+function spellLabel(id: string): string {
+  try {
+    return getSpell(id).name;
+  } catch {
+    return id;
+  }
+}
+
 const die = (n: number) => (n > 0 ? `+${n}` : String(n));
 
 function describe(
@@ -388,7 +397,13 @@ function describe(
       if (e.flipped) return t.ev.flipped(n(e.uid));
       return null;
     case "effect":
-      return t.ev.effect(sideLabel(e.side), e.source, n(e.effect.uid));
+      return t.ev.effect(sideLabel(e.side), spellLabel(e.source), n(e.effect.uid));
+    case "spell":
+      return t.ev.spell(sideLabel(e.side), spellLabel(e.spell), e.targets.map(n).join(", "));
+    case "spell-resisted":
+      return t.ev.resisted(n(e.uid), spellLabel(e.spell), e.reason);
+    case "spell-undone":
+      return t.ev.undone(spellLabel(e.spell), spellLabel(e.by));
     case "retreat":
       return t.ev.retreat;
     case "wall-destroyed":

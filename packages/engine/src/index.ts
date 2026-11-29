@@ -3,6 +3,7 @@ export * from "./combat/types.ts";
 export * from "./combat/board.ts";
 export * from "./combat/engine.ts";
 export * from "./combat/setup.ts";
+export * from "./combat/spells.ts";
 export * from "./adventure/hex.ts";
 export * from "./adventure/types.ts";
 export * from "./adventure/dice.ts";

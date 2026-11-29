@@ -7,6 +7,7 @@
 import { getVariant } from "@heroes/data";
 import { rollAttackDie, type RngState } from "../rng.ts";
 import { abilityOf, defenseBonusFromAttackRoll, hasUnlimitedRetaliation } from "./abilities.ts";
+import { berserkActivation, fireWallAt, resolveSpell, spellDamage, undoSpell } from "./spells.ts";
 import {
   backlineRow,
   distance,
@@ -37,6 +38,7 @@ import {
   type PendingAttack,
   type Pos,
   type Side,
+  type UnitFx,
   type UnitStats,
 } from "./types.ts";
 
@@ -164,7 +166,7 @@ export function legalMoves(state: CombatState, uid: string): Pos[] {
 /** Enemy units the active unit may attack right now. */
 export function legalTargets(state: CombatState, uid: string): string[] {
   const ph = state.phase;
-  if (ph.type !== "activation" || ph.uid !== uid || ph.attacked) return [];
+  if (ph.type !== "activation" || ph.uid !== uid || ph.attacked || ph.noAttack) return [];
   const u = getUnitByUid(state, uid);
   const { type } = statsOf(u);
   const enemies = state.units.filter((e) => e.side !== u.side);
@@ -226,6 +228,12 @@ export function applyCombatAction(prev: CombatState, action: CombatAction): Comb
       u.pos = { ...action.to };
       const act = ph as Extract<typeof ph, { type: "activation" }>;
       act.moved = true;
+      fireWallAt(state, u);
+      if (!state.units.includes(u)) {
+        if (!checkOver(state)) advance(state);
+        return state;
+      }
+      if (checkOver(state)) return state;
       // A ranged unit that already attacked has used its whole activation.
       if (act.attacked) endActivation(state, u.uid);
       return state;
@@ -255,13 +263,7 @@ export function applyCombatAction(prev: CombatState, action: CombatAction): Comb
       const wall = state.walls!.find((w) => w.col === action.col)!;
       wall.destroyed = true;
       log(state, { type: "wall-destroyed", uid: u.uid, col: wall.col, kind: wall.kind });
-      if (state.walls!.every((w) => w.destroyed)) {
-        const tower = state.units.find(isTower);
-        if (tower) {
-          state.units = state.units.filter((x) => x !== tower);
-          log(state, { type: "damage", uid: tower.uid, amount: 0, flipped: false, defeated: true });
-        }
-      }
+      towerFalls(state);
       if (checkOver(state)) return state;
       if (statsOf(u).type === "ranged" && !act.moved) state.phase = { type: "activation", uid: u.uid, moved: false, attacked: true };
       else endActivation(state, u.uid);
@@ -305,6 +307,15 @@ export function applyCombatAction(prev: CombatState, action: CombatAction): Comb
       if (ph.type === "over") throw new IllegalAction("the Combat is over");
       applyCardEffect(state, action.side, action.effect, action.source);
       return state;
+    }
+    case "spell": {
+      if (ph.type === "over") throw new IllegalAction("the Combat is over");
+      resolveSpell(state, action.side, action.cast, action.source);
+      return state;
+    }
+    case "undo-spell": {
+      if (ph.type === "over") throw new IllegalAction("the Combat is over");
+      return undoSpell(state, action.side, action.by, action.recast);
     }
     case "continue": {
       if (ph.type !== "round-end" || state.options.neutralSide === null) throw new IllegalAction("nothing to continue");
@@ -355,6 +366,11 @@ function applyCardEffect(state: CombatState, side: Side, effect: CardEffect, sou
       unit.defending = true;
       break;
   }
+  settle(state);
+}
+
+/** After an effect off the attack sequence: the Combat may be over, or the acting units gone. */
+function settle(state: CombatState) {
   if (checkOver(state)) return;
   // A unit taken off the board by the effect cannot finish what it was doing.
   const ph = state.phase;
@@ -367,6 +383,19 @@ function applyCardEffect(state: CombatState, side: Side, effect: CardEffect, sou
     }
   }
 }
+
+/** All Walls and the Gate destroyed: the Arrow Tower falls too (p. 46). */
+function towerFalls(state: CombatState) {
+  if (!state.walls?.every((w) => w.destroyed)) return;
+  const tower = state.units.find(isTower);
+  if (tower) {
+    state.units = state.units.filter((x) => x !== tower);
+    log(state, { type: "damage", uid: tower.uid, amount: 0, flipped: false, defeated: true });
+  }
+}
+
+/** Engine steps shared with combat/spells.ts. */
+export const internals = { log, roll, applyDamage, paralyze, settle, towerFalls };
 
 function log(state: CombatState, e: CombatEvent) {
   state.log.push(structuredClone(e));
@@ -386,6 +415,12 @@ function startRound(state: CombatState) {
     u.retaliated = false;
     // Tokens "for 2 Combat Rounds" end with the round they were placed in plus one.
     if (u.timed) u.timed = u.timed.filter((t) => t.until >= state.round);
+    if (u.fx) u.fx = u.fx.filter((f) => f.kind !== "fire-shield" || f.round >= state.round);
+  }
+  if (state.hazards) state.hazards = state.hazards.filter((h) => h.until === undefined || h.until >= state.round);
+  for (const side of ["attacker", "defender"] as const) {
+    const m = state.mirth?.[side];
+    if (m && !m.combat) delete state.mirth![side];
   }
   log(state, { type: "round-start", round: state.round });
   advance(state);
@@ -428,6 +463,16 @@ function advance(state: CombatState) {
     advance(state);
     return;
   }
+  // Sorrow (spell card): this activation is skipped.
+  if (unit.fx?.some((f) => f.kind === "sorrow")) {
+    unit.fx = unit.fx.filter((f) => f.kind !== "sorrow");
+    log(state, { type: "ability", uid: unit.uid, ability: "sorrow" });
+    advance(state);
+    return;
+  }
+  // Forgetfulness (spell card): no attack during this activation.
+  const noAttack = !!unit.fx?.some((f) => f.kind === "forget");
+  if (noAttack) unit.fx = unit.fx!.filter((f) => f.kind !== "forget");
   const ab = abilityOf(unit);
   if (ab.regenOnActivation && unit.damage > 0) {
     const healed = Math.min(unit.damage, ab.regenOnActivation);
@@ -455,7 +500,29 @@ function advance(state: CombatState) {
   }
   // Dendroids: an enemy unit starting its activation next to them cannot move.
   const bound = state.units.some((d) => d.side !== unit.side && abilityOf(d).bind && isAdjacent(d.pos, unit.pos));
-  state.phase = { type: "activation", uid: unit.uid, moved: false, attacked: false, from: { ...unit.pos }, bound, bonus };
+  state.phase = { type: "activation", uid: unit.uid, moved: false, attacked: false, from: { ...unit.pos }, bound, bonus, noAttack };
+  // Berserk (spell card): the unit attacks the nearest unit, friend or foe.
+  if (unit.fx?.some((f) => f.kind === "berserk")) {
+    unit.fx = unit.fx.filter((f) => f.kind !== "berserk");
+    log(state, { type: "ability", uid: unit.uid, ability: "berserk" });
+    const plan = berserkActivation(state, unit, legalMoves(state, unit.uid));
+    let moved = false;
+    if (plan.move) {
+      log(state, { type: "move", uid: unit.uid, from: unit.pos, to: plan.move });
+      unit.pos = plan.move;
+      moved = true;
+      fireWallAt(state, unit);
+      if (checkOver(state)) return;
+      if (!state.units.includes(unit)) {
+        advance(state);
+        return;
+      }
+    }
+    const target = plan.target && state.units.find((x) => x.uid === plan.target);
+    if (target && !noAttack && (isAdjacent(target.pos, unit.pos) || (statsOf(unit).type === "ranged" && !moved))) {
+      startAttack(state, unit.uid, target.uid, false, { uid: unit.uid, moved, afterAttack: "end", bonus, bound });
+    } else endActivation(state, unit.uid);
+  }
 }
 
 function endActivation(state: CombatState, uid: string) {
@@ -494,11 +561,19 @@ function attackDie(state: CombatState, attacker: CombatUnit, target: CombatUnit,
   const ab = abilityOf(attacker);
   const forced = abilityOf(target).forceAttackerDie;
   if (forced !== undefined) return { rolls: [forced], die: forced };
-  if (ab.ignoreOwnDie) return { rolls: [0], die: 0 };
+  if (ab.ignoreOwnDie || pending.ignoreDie) return { rolls: [0], die: 0 }; // Bless: the die is not rolled
+  if (pending.slayerDice) {
+    // Slayer: every result counts except a "−1".
+    const rolls = Array.from({ length: pending.slayerDice }, () => roll(state));
+    return { rolls, die: rolls.filter((r) => r > 0).reduce((a, b) => a + b, 0) };
+  }
+  const m = state.mirth?.[attacker.side];
+  const mirth = !!m && (m.combat || (m.round === state.round && (m.uid === undefined || m.uid === then.uid)));
   const one = () => {
     let r = roll(state);
     if (ab.reroll?.includes(r)) r = roll(state);
     else if (ab.rerollIfMoved && then.moved && r === -1 && then.uid === attacker.uid) r = roll(state);
+    else if (mirth && r === -1) r = roll(state); // Mirth: each Attack die may be rerolled once
     return r;
   };
   // A unit retaliating against Dread Knights (Few) rolls 2 dice and keeps the lower one.
@@ -519,6 +594,14 @@ function attackDie(state: CombatState, attacker: CombatUnit, target: CombatUnit,
     rolls = [one()];
     die = rolls[0]!;
   }
+  // Fortune: the caster rerolls a bad result (their own −1, or the enemy's +1).
+  if (pending.fortune) {
+    const bad = pending.fortune.side === attacker.side ? -1 : 1;
+    for (let i = 0; i < pending.fortune.n && die === bad && rolls.length === 1; i++) {
+      die = roll(state);
+      rolls.push(die);
+    }
+  }
   return { rolls, die: die + (ab.dieBonus ?? 0) };
 }
 
@@ -530,7 +613,15 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
   const a = statsOf(attacker);
   const d = statsOf(target);
 
-  const { rolls, die: dieResult } = attackDie(state, attacker, target, pending, then);
+  state.fallen = [];
+  const rolled = attackDie(state, attacker, target, pending, then);
+  const rolls = rolled.rolls;
+  let dieResult = rolled.die;
+  // Misfortune: the larger of the die result and the card bonus is negated.
+  if (pending.negateDie) {
+    if (pending.attackBonus > Math.max(0, dieResult)) pending.attackBonus = 0;
+    else dieResult = Math.min(0, dieResult);
+  }
   const guarded = target.defending || state.units.some((u) => u !== target && u.side === target.side && abilityOf(u).guardAura && isAdjacent(u.pos, target.pos));
   const defenseRoll = guarded ? roll(state) : null;
   let attackValue =
@@ -542,7 +633,7 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
     (ab.extraOnFaces?.faces.includes(dieResult) ? ab.extraOnFaces.n : 0) +
     (ab.flippedBonus && attacker.flipped ? ab.flippedBonus : 0);
   if (pending.retaliation && tab.retaliationMinus) attackValue -= tab.retaliationMinus;
-  let cardDefense = ab.ignoreDefense ? 0 : d.defense;
+  let cardDefense = ab.ignoreDefense || pending.ignoreDefense ? 0 : d.defense;
   cardDefense -= ab.defenseCut ?? 0;
   if (ab.defenseCutOnFaces?.faces.includes(dieResult)) cardDefense -= ab.defenseCutOnFaces.n;
   const defenseValue =
@@ -550,9 +641,16 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
     pending.defenseBonus +
     (defenseRoll === 1 ? 1 : 0) +
     defenseBonusFromAttackRoll(target, dieResult) +
-    (pending.retaliation ? tab.defenseVsRetaliation ?? 0 : 0);
+    (pending.retaliation ? tab.defenseVsRetaliation ?? 0 : 0) +
+    (a.type === "ranged" ? fxOf(target, "air-shield")?.n ?? 0 : 0);
   let damage = Math.max(0, attackValue - defenseValue - (wallProtects(state, attacker, target) ? 1 : 0));
   if (tab.maxDamage !== undefined) damage = Math.min(damage, tab.maxDamage);
+  // Resurrection cast beforehand: the attack that would remove the unit is cancelled.
+  if (fxOf(target, "death-ward") && damage > 0 && wouldDefeat(target, damage)) {
+    target.fx = target.fx!.filter((f) => f.kind !== "death-ward");
+    log(state, { type: "ability", uid: target.uid, ability: "resurrection" });
+    damage = 0;
+  }
   log(state, {
     type: "attack",
     attackerUid: attacker.uid,
@@ -574,6 +672,12 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
   const wasAdjacent = isAdjacent(attacker.pos, target.pos);
   let survived = applyDamage(state, target, damage);
   if (checkOver(state)) return;
+  // Fire Shield: an adjacent attacker takes damage this Combat Round.
+  const shield = fxOf(target, "fire-shield");
+  if (shield && shield.round === state.round && wasAdjacent && !pending.retaliation) {
+    fireShieldDamage(state, target, attacker, shield.n);
+    if (checkOver(state)) return;
+  }
   const primary = !pending.retaliation && !pending.followUp;
 
   // Effects right after the attack, before any Retaliation.
@@ -678,6 +782,7 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
 
   const canRetaliate =
     !pending.retaliation &&
+    state.units.includes(attacker) &&
     survived &&
     !ab.noRetaliation &&
     isAdjacent(attacker.pos, target.pos) &&
@@ -742,6 +847,13 @@ function applyDamage(state: CombatState, unit: CombatUnit, amount: number, letha
     return true;
   }
   unit.paralyzed = false;
+  const before = structuredClone(unit);
+  if (unit.summoned === "clone") {
+    // A Clone has only 1 Health Point.
+    log(state, { type: "damage", uid: unit.uid, amount, flipped: false, defeated: true });
+    state.units = state.units.filter((u) => u.uid !== unit.uid);
+    return false;
+  }
   let total = unit.damage + amount;
   let flipped = false;
   let hp = statsOf(unit).hp;
@@ -763,10 +875,26 @@ function applyDamage(state: CombatState, unit: CombatUnit, amount: number, letha
   log(state, { type: "damage", uid: unit.uid, amount, flipped, defeated });
   if (defeated) {
     state.units = state.units.filter((u) => u.uid !== unit.uid);
+    (state.fallen ??= []).push(before);
     return false;
   }
   unit.damage = total;
   return true;
+}
+
+function fxOf<K extends UnitFx["kind"]>(u: CombatUnit, kind: K): Extract<UnitFx, { kind: K }> | undefined {
+  return u.fx?.find((f) => f.kind === kind) as Extract<UnitFx, { kind: K }> | undefined;
+}
+
+function wouldDefeat(u: CombatUnit, damage: number): boolean {
+  let left = statsOf(u).hp - u.damage;
+  if (u.variant === "pack") left += statsOf({ ...u, variant: "few" }).hp;
+  return damage >= left && !(abilityOf(u).surviveOnce && !u.used?.includes("survive"));
+}
+
+/** Fire Shield damage is Spell damage: Fire immunities apply. */
+function fireShieldDamage(state: CombatState, owner: CombatUnit, attacker: CombatUnit, n: number) {
+  spellDamage(state, owner.side, attacker, n, "fire_shield", "fire");
 }
 
 function checkOver(state: CombatState): boolean {

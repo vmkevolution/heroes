@@ -90,10 +90,19 @@ const fr = {
         paralyze: `paralyse ${T}`,
         push: `repousse ${T}`,
         survive: "survit avec 1 PV (une fois par combat)",
+        summoned: "entre sur le champ de bataille",
+        sorrow: "passe son activation (Chagrin)",
+        berserk: "est pris de folie furieuse",
+        resurrection: "est sauvé par Résurrection",
+        inferno: `fait ${n} touche(s)`,
       };
       return `${u} ${label[ab] ?? ab}`;
     },
     effect: (side: string, source: string, unit: string) => `${side} joue ${source} sur ${unit}`,
+    spell: (side: string, spell: string, targets: string) => `${side} lance ${spell}${targets ? ` sur ${targets}` : ""}`,
+    resisted: (unit: string, spell: string, reason: string) =>
+      `${unit} ${reason === "save" ? "résiste à" : reason === "ongoing" ? "ignore l'effet durable de" : "est immunisé contre"} ${spell}`,
+    undone: (spell: string, by: string) => `${spell} est annulé par ${by}`,
     over: "Fin du combat",
   },
   statAttack: "Attaque",
@@ -189,10 +198,19 @@ const en: typeof fr = {
         paralyze: `paralyzes ${T}`,
         push: `pushes ${T} back`,
         survive: "survives with 1 HP (once per Combat)",
+        summoned: "enters the battlefield",
+        sorrow: "skips its activation (Sorrow)",
+        berserk: "goes berserk",
+        resurrection: "is saved by Resurrection",
+        inferno: `scores ${n} hit(s)`,
       };
       return `${u} ${label[ab] ?? ab}`;
     },
     effect: (side: string, source: string, unit: string) => `${side} plays ${source} on ${unit}`,
+    spell: (side: string, spell: string, targets: string) => `${side} casts ${spell}${targets ? ` on ${targets}` : ""}`,
+    resisted: (unit: string, spell: string, reason: string) =>
+      `${unit} ${reason === "save" ? "resists" : reason === "ongoing" ? "ignores the lasting effect of" : "is immune to"} ${spell}`,
+    undone: (spell: string, by: string) => `${spell} is undone by ${by}`,
     over: "Combat over",
   },
   statAttack: "Attack",

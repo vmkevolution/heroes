@@ -215,7 +215,9 @@ const ABILITIES: Record<string, Ability> = {
 };
 
 /** The combat abilities of a unit's current card side. */
-export function abilityOf(u: Pick<CombatUnit, "unitId" | "variant">): Ability {
+export function abilityOf(u: Pick<CombatUnit, "unitId" | "variant"> & Pick<Partial<CombatUnit>, "fx">): Ability {
+  // Disrupting Ray: the unit cannot use its special ability (spell card).
+  if (u.fx?.some((f) => f.kind === "disrupted")) return {};
   return ABILITIES[`${u.unitId}/${u.variant}`] ?? ABILITIES[u.unitId] ?? {};
 }
 

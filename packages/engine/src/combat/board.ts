@@ -35,6 +35,7 @@ export function wallAt(state: CombatState, p: Pos): SiegeWall | undefined {
  */
 export function isBlocked(state: CombatState, p: Pos, side?: Side): boolean {
   if (state.obstacles.some((o) => samePos(o, p)) || unitAt(state, p) !== undefined) return true;
+  if (state.hazards?.some((h) => h.kind === "force-field" && samePos(h.pos, p))) return true; // Force Field (spell card)
   const w = wallAt(state, p);
   return !!w && !(w.kind === "gate" && side === "defender");
 }

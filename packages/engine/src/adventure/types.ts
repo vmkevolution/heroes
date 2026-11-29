@@ -28,6 +28,8 @@ export interface Hero {
   bonusMp: number;
   /** Main Hero only (p. 21). */
   experience: number;
+  /** Fly (spell card): moves through blocked Fields this Turn. */
+  flying?: boolean;
 }
 
 /** A card pile with its own Discard Pile (p. 22). The top of a pile is the end of its array. */
@@ -177,7 +179,7 @@ export interface CombatContext {
   /** Board positions chosen during Combat setup. */
   placements: Partial<Record<Side, Placement[]>>;
   /** Spells cast for their effect per Combat Round (p. 26), and extra allowance from cards. */
-  spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null }>>;
+  spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null; activation?: string }>>;
   /** Siege: the column the defender put the Gate in (p. 46). */
   gateCol?: number;
 }
@@ -315,6 +317,13 @@ export type AdventureAction =
       handIndex: number;
       option: number;
       target?: string;
+      /** Spells: every unit chosen, in order (the first one defaults to `target`), and spaces on the Combat board. */
+      targets?: string[];
+      spaces?: { col: number; row: number }[];
+      /** Prayer: the Statistic raised. */
+      stat?: "attack" | "defense" | "initiative";
+      /** Map Spells: the Field chosen (Dimension Door, Town Portal, View Earth). */
+      hex?: Hex;
       empower?: { handIndex: number; option: number }[];
       school?: School;
     }

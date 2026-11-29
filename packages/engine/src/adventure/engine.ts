@@ -130,7 +130,7 @@ export function legalMoves(state: AdventureState, heroId: string): Hex[] {
   return hexNeighbors(hero.pos).filter((hex) => {
     const info = fieldAt(state, hex);
     if (!info || !info.tile.faceUp) return false;
-    if (categoryOf(info.field.location) === "blocked") return false; // p. 31
+    if (categoryOf(info.field.location) === "blocked" && !hero.flying) return false; // p. 31; Fly moves through them
     const other = heroAt(state, hex);
     // Allied Heroes move through each other but cannot stop on the same Field (p. 17): only with an MP left to move on.
     if (other && other.owner === hero.owner && (totalMp(hero) < 2 || sharesField(state, hero))) return false;
@@ -263,8 +263,8 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       getPlayer(state, hero.owner).trading = false; // trading lasts while the Hero stays at the Trading Post
       hero.pos = { ...action.to };
       log(state, { type: "move", heroId: hero.id, to: hero.pos });
-      // Moving through an allied Hero does not visit their Field (p. 17).
-      if (!sharesField(state, hero)) enterField(state, hero);
+      // Moving through an allied Hero does not visit their Field (p. 17); a flying Hero only passes over blocked Fields.
+      if (!sharesField(state, hero) && categoryOf(fieldAt(state, hero.pos)!.field.location) !== "blocked") enterField(state, hero);
       return state;
     }
     case "ai-move": {
@@ -467,6 +467,23 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       return state;
     case "play-card": {
       const result = playCard(state, action);
+      if (result.map.move) {
+        // Dimension Door, Town Portal: the Hero lands on the Field and resolves it normally.
+        const hero = getHero(state, result.map.move.heroId);
+        hero.pos = { ...result.map.move.to };
+        log(state, { type: "move", heroId: hero.id, to: hero.pos });
+        enterField(state, hero);
+      }
+      if (result.map.mine) {
+        // View Earth: the Mine changes owner.
+        const info = fieldAt(state, result.map.mine)!;
+        const m = editMarks(state, result.map.mine);
+        const r = info.field.resource!;
+        if (m.flag) changeProduction(state, m.flag, r, -MINE_OUTPUT[r]);
+        log(state, { type: "flag", player: action.player, hex: info.hex, location: "mine", from: m.flag });
+        m.flag = action.player;
+        changeProduction(state, action.player, r, MINE_OUTPUT[r]);
+      }
       const cph = state.phase;
       if (cph.type === "combat" && result.combat.length > 0) {
         for (const a of result.combat) {
@@ -702,7 +719,12 @@ function spendMp(hero: Hero, n: number) {
 }
 
 function endTurn(state: AdventureState) {
-  for (const h of state.heroes) if (h.owner === currentPlayer(state).id) h.bonusMp = 0;
+  for (const h of state.heroes) {
+    if (h.owner !== currentPlayer(state).id) continue;
+    if (h.flying && categoryOf(fieldAt(state, h.pos)!.field.location) === "blocked") throw new IllegalAction("a flying Hero cannot end the move on a blocked Field (Fly)");
+    h.bonusMp = 0;
+    h.flying = false;
+  }
   const ending = currentPlayer(state);
   if (ending.moraleDiscard) {
     // The second Negative Morale (p. 19).
@@ -1490,7 +1512,7 @@ function updateArmy(state: AdventureState, ctx: CombatContext, combat: CombatSta
   const player = getPlayer(state, owner);
   const picked = ctx.picks[side] ?? [];
   const survivors = new Map<number, string>();
-  for (const u of combat.units.filter((x) => x.side === side)) survivors.set(armyIndexOf(ctx, side, u.uid), u.variant);
+  for (const u of combat.units.filter((x) => x.side === side && !x.summoned)) survivors.set(armyIndexOf(ctx, side, u.uid), u.variant);
   const lost = picked.filter((i) => !survivors.has(i)).sort((a, b) => b - a);
   for (const [i, variant] of survivors) player.army[i]!.variant = variant;
   for (const i of lost) player.army.splice(i, 1);

@@ -12,7 +12,14 @@ import {
   hireSpots,
   playerLevel,
   recruitable,
+  SPELL_TARGETING,
   TRADE_RATES,
+  fieldAt,
+  hexDistance,
+  hexKey,
+  mainHero,
+  marksAt,
+  tileHexes,
   type AdventureAction,
   type AdventureState,
   type CombatState,
@@ -218,8 +225,15 @@ function PlayCard({
   const [empower, setEmpower] = useState<number[]>([]);
   const [target, setTarget] = useState<string>("");
   const [school, setSchool] = useState<string>("fire");
+  const [more, setMore] = useState<string[]>([]);
+  const [spaces, setSpaces] = useState<string[]>([]);
+  const [stat, setStat] = useState<"attack" | "defense" | "initiative">("attack");
+  const [hex, setHex] = useState<string>("");
+  const spec = info.kind === "spell" ? SPELL_TARGETING[info.id] : undefined;
   const needsTarget = (o: (typeof info.options)[number]) =>
-    !!context.combat && !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff");
+    !!context.combat && (spec ? spec.units > 0 : !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff"));
+  const mapHexes = info.kind === "spell" && ["dimension_door", "town_portal", "view_earth"].includes(info.id) ? spellHexes(state, player, info.id) : [];
+  const cells = Array.from({ length: 20 }, (_, i) => ({ col: i % 4, row: Math.floor(i / 4) }));
   // Cards that can pay for a Spell's Power: other Spells (+1) and cards with a +Power effect.
   const powerCards = player.hand
     .map((card, i) => ({ card, i }))
@@ -269,19 +283,64 @@ function PlayCard({
           </select>
         </label>
       )}
-      {info.options.some(needsTarget) && (
+      {info.options.some(needsTarget) &&
+        Array.from({ length: Math.max(1, spec?.units ?? 1) }, (_, k) => (
+          <label key={`u${k}`} className="small">
+            {c.target}
+            {k > 0 ? ` ${k + 1}` : ""}{" "}
+            <select
+              value={k === 0 ? target : (more[k - 1] ?? "")}
+              onChange={(e) => (k === 0 ? setTarget(e.target.value) : setMore(Object.assign([...more], { [k - 1]: e.target.value })))}
+            >
+              <option value="">{c.chooseTarget}</option>
+              {units.map((u) => (
+                <option key={u.uid} value={u.uid}>
+                  {context.unitNames.get(u.uid) ?? u.uid} ({u.side === context.side ? "✓" : "✗"})
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      {context.combat &&
+        Array.from({ length: spec?.spaces ?? 0 }, (_, k) => (
+          <label key={`s${k}`} className="small">
+            {c.space(k + 1)}{" "}
+            <select value={spaces[k] ?? ""} onChange={(e) => setSpaces(Object.assign([...spaces], { [k]: e.target.value }))}>
+              <option value="">{c.chooseSpace}</option>
+              {cells.map((p) => (
+                <option key={`${p.col},${p.row}`} value={`${p.col},${p.row}`}>
+                  {c.cell(p.col, p.row)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      {spec?.stat && (
         <label className="small">
-          {c.target}{" "}
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">{c.chooseTarget}</option>
-            {units.map((u) => (
-              <option key={u.uid} value={u.uid}>
-                {context.unitNames.get(u.uid) ?? u.uid} ({u.side === context.side ? "✓" : "✗"})
+          {c.stat}{" "}
+          <select value={stat} onChange={(e) => setStat(e.target.value as typeof stat)}>
+            {spec.stat.map((k) => (
+              <option key={k} value={k}>
+                {c.stats[k]}
               </option>
             ))}
           </select>
         </label>
       )}
+      {mapHexes.length > 0 && (
+        <label className="small">
+          {c.field}{" "}
+          <select value={hex} onChange={(e) => setHex(e.target.value)}>
+            <option value="">{c.chooseField}</option>
+            {mapHexes.map((h) => (
+              <option key={hexKey(h.hex)} value={hexKey(h.hex)}>
+                {h.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {spec?.answer && <p className="muted small">{c.answerHint}</p>}
       <ol className="options">
         {info.options.map((o, i) => (
           <li key={i} className={o.effects ? "auto" : "manual"}>
@@ -299,6 +358,10 @@ function PlayCard({
                     handIndex: index,
                     option: i,
                     target: target || undefined,
+                    targets: spec ? [target, ...more].filter(Boolean) : undefined,
+                    spaces: spaces.filter(Boolean).map((k) => ({ col: Number(k.split(",")[0]), row: Number(k.split(",")[1]) })),
+                    stat: spec?.stat ? stat : undefined,
+                    hex: hex ? { q: Number(hex.split(",")[0]), r: Number(hex.split(",")[1]) } : undefined,
                     empower: empower.map((handIndex) => ({ handIndex, option: 0 })),
                     school: info.school === null && info.kind === "spell" ? (school as "fire") : undefined,
                   })
@@ -320,6 +383,35 @@ function PlayCard({
       </div>
     </div>
   );
+}
+
+/** Fields a Map Spell can be cast on: nearby Fields, your Towns, enemy Mines. */
+function spellHexes(state: AdventureState, player: Player, spell: string): { hex: Hex; label: string }[] {
+  const hero = mainHero(state, player.id);
+  if (!hero) return [];
+  const out: { hex: Hex; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const tile of state.tiles) {
+    if (!tile.faceUp) continue;
+    for (const h of tileHexes(tile)) {
+      const k = hexKey(h);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const f = fieldAt(state, h);
+      if (!f) continue;
+      const loc = f.field.location;
+      const d = hexDistance(hero.pos, h);
+      const flag = marksAt(state, h).flag;
+      const ok =
+        spell === "dimension_door"
+          ? d > 0 && d <= 3
+          : spell === "town_portal"
+            ? (loc === "town" || loc === "settlement" || loc === "random_town") && flag === player.id
+            : loc === "mine" && !!flag && flag !== player.id && d <= 3;
+      if (ok) out.push({ hex: h, label: `${loc} (${k}) · ${d}` });
+    }
+  }
+  return out.sort((a, b) => hexDistance(hero.pos, a.hex) - hexDistance(hero.pos, b.hex));
 }
 
 // ---------------------------------------------------------------------------
