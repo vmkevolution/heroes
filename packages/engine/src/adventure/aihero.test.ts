@@ -81,3 +81,29 @@ describe("AI Heroes (p. 49)", () => {
     expect(replay(record)).toEqual(state);
   });
 });
+
+describe("AI Spells (p. 51)", () => {
+  it("cast the strongest option they can pay for on the enemy unit with the highest Defense", async () => {
+    const { createCombat } = await import("../combat/engine.ts");
+    const { aiSpellCast } = await import("./aihero.ts");
+    const combat = createCombat({
+      attacker: [
+        { unitId: "halberdiers", variant: "pack", pos: { col: 1, row: 1 } },
+        { unitId: "griffins", variant: "pack", pos: { col: 3, row: 1 } },
+      ],
+      defender: [
+        { unitId: "skeletons", variant: "pack", pos: { col: 1, row: 3 } },
+        { unitId: "zombies", variant: "pack", pos: { col: 3, row: 3 } },
+      ],
+      rng: { kind: "seeded", seed: 4 },
+    });
+    const cast = aiSpellCast(combat, "defender", "spell:magic_arrow", 2)!;
+    expect(cast.tier).toBe(2);
+    const target = combat.units.find((u) => u.uid === cast.targets![0])!;
+    expect(target.side).toBe("attacker");
+    const { statsOf } = await import("../combat/engine.ts");
+    const best = Math.max(...combat.units.filter((u) => u.side === "attacker").map((u) => statsOf(u).defense));
+    expect(statsOf(target).defense).toBe(best);
+    expect(aiSpellCast(combat, "defender", "spell:fireball", 0)?.spaces).toHaveLength(2);
+  });
+});

@@ -295,6 +295,11 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       ai.drawnFor = key;
       const r = resolveAiCard(state, owner, ph.combat, uid);
       if (r.card) log(state, { type: "ai-card", player: owner, card: r.card, spell: r.spell, skill: r.skill });
+      if (r.cast) {
+        ph.combat = applyCombatAction(ph.combat, { type: "spell", side: unit.side, cast: r.cast, source: r.spell ?? "AI" });
+        if (ph.combat.phase.type === "over") finishCombat(state, ph.context, ph.combat);
+        return state;
+      }
       for (const effect of r.effects) {
         ph.combat = applyCombatAction(ph.combat, { type: "effect", side: unit.side, effect, source: r.spell ?? "AI" });
         if (ph.combat.phase.type === "over") {
