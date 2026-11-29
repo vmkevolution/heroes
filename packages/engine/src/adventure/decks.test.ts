@@ -252,9 +252,9 @@ describe("Playing cards (p. 22–27)", () => {
       { kind: "draw", n: 1 },
     ]);
     expect(cardInfo("spell:lightning_bolt").options.map((o) => [o.power, o.effects])).toEqual([
-      [0, [{ kind: "damage", n: 2 }]],
-      [1, [{ kind: "damage", n: 3 }]],
-      [2, [{ kind: "damage", n: 4 }]],
+      [0, [{ kind: "cast", spell: "lightning_bolt", tier: 0 }]],
+      [1, [{ kind: "cast", spell: "lightning_bolt", tier: 1 }]],
+      [2, [{ kind: "cast", spell: "lightning_bolt", tier: 2 }]],
     ]);
     // Cards the engine cannot read are left to the players.
     expect(cardInfo("ability:diplomacy").options[0]!.effects).toBeNull();
@@ -310,5 +310,19 @@ describe("Playing cards (p. 22–27)", () => {
     expect(combat().units.find((u) => u.uid === boar.uid)?.damage).toBe(2);
     // Only one Spell per Combat Round.
     expect(() => play(s, { type: "play-card", player: "p1", handIndex: 0, option: 0, target: boar.uid })).toThrow(/one Spell/);
+  });
+});
+
+describe("Removed cards pile", () => {
+  it("keeps cards removed from the hand so the interface can show them", async () => {
+    const { removeFromHand } = await import("./cardplay.ts");
+    const s = edit(fresh(), (d) => {
+      const p = d.players[0]!;
+      p.hand = ["spell:fireball", "stat:attack"];
+      removeFromHand(d, p, 0);
+    });
+    const p = s.players[0]!;
+    expect(p.hand).toEqual(["stat:attack"]);
+    expect(p.removed).toEqual(["spell:fireball"]);
   });
 });

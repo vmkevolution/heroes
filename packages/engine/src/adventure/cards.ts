@@ -8,6 +8,8 @@
  */
 import { getAbility, getArtifact, getHero, getSpell, getStatistic, type Resource, type School } from "@heroes/data";
 import type { BuffStat } from "../combat/types.ts";
+import { AUTOMATED_SPELLS } from "../combat/spells.ts";
+import { CARD_EFFECTS, type CardFx } from "./cardfx.ts";
 
 export type DeckName = "ability" | "artifact" | "spell";
 export type CardKind = "stat" | "stat+" | "ability" | "ability+" | "spell" | "artifact" | "specialty";
@@ -30,7 +32,11 @@ export type Effect =
   | { kind: "buff"; stat: BuffStat; n: number }
   | { kind: "experience"; n: number }
   | { kind: "recall-spell" }
-  | { kind: "spell-limit"; n: number };
+  | { kind: "spell-limit"; n: number }
+  /** A Spell resolved by combat/spells.ts or, for Map Spells, by adventure/cardplay.ts. */
+  | { kind: "cast"; spell: string; tier: number }
+  /** Ability and Artifact effects from the hand-written table (adventure/cardfx.ts). */
+  | { kind: "card"; fx: CardFx };
 
 export interface CardOption {
   text: string;
@@ -215,7 +221,9 @@ export function cardInfo(ref: string): CardInfo {
     }
     case "spell": {
       const c = getSpell(id);
-      info = { ref, kind, id, name: c.name, image: c.image, deck: "spell", school: c.school, options: spellOptions(c.text) };
+      const options = spellOptions(c.text);
+      if (AUTOMATED_SPELLS.includes(id)) options.forEach((o, tier) => (o.effects = [{ kind: "cast", spell: id, tier }]));
+      info = { ref, kind, id, name: c.name, image: c.image, deck: "spell", school: c.school, options };
       break;
     }
     case "artifact": {
@@ -241,6 +249,10 @@ export function cardInfo(ref: string): CardInfo {
     default:
       throw new Error(`unknown card "${ref}"`);
   }
+  info.options.forEach((o, i) => {
+    const fx = CARD_EFFECTS[`${ref}#${i}`];
+    if (fx) o.effects = fx;
+  });
   cache.set(ref, info);
   return info;
 }

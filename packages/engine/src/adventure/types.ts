@@ -28,6 +28,10 @@ export interface Hero {
   bonusMp: number;
   /** Main Hero only (p. 21). */
   experience: number;
+  /** Fly (spell card), Pathfinding: moves through blocked Fields this Turn. */
+  flying?: boolean;
+  /** Pathfinding, Angel Wings: moves through guarded Fields and enemy Heroes this Turn, resolving only the last one. */
+  pathfinding?: boolean;
 }
 
 /** A card pile with its own Discard Pile (p. 22). The top of a pile is the end of its array. */
@@ -43,6 +47,10 @@ export interface Town {
   used: { build: boolean; population: boolean; spellBook: boolean };
   /** The Spell Book Token cannot be used in the Round the Mage Guild is built (p. 18). */
   mageGuildRound: number | null;
+  /** Faction cubes on the Cage of Warlords (Fortress) or the Brimstone Stormclouds (Inferno). */
+  cubes?: number;
+  /** When each special building was last used ("r<round>" or "t<round>:<turn>"). */
+  specialUsed?: Partial<Record<"special_1" | "special_2", string>>;
 }
 
 export interface Player {
@@ -55,6 +63,8 @@ export interface Player {
   deck: string[];
   hand: string[];
   discard: string[];
+  /** Cards removed from the game (Trading Post, Faerie Ring, cards that say so): shown as the "removed" pile. */
+  removed?: string[];
   /** The one Permanent card in play (p. 22). */
   permanent: string | null;
   /** Expert Effects used this Round (p. 24). */
@@ -69,8 +79,10 @@ export interface Player {
   army: ArmyUnit[];
   /** The Scenario's starting units, given back for free whenever the Unit Deck is empty (p. 44). */
   startingArmy: ArmyUnit[];
-  /** +1: a Positive Morale Token; −1 or −2: Negative Morale Tokens (p. 19). */
+  /** +1: the Positive Morale Token; −1: the Negative Morale Token (p. 19). */
   morale: number;
+  /** A second Negative Morale was gained: the hand is discarded when this player next ends a Turn (p. 19). */
+  moraleDiscard?: boolean;
   /** Far Map Tiles this player may place (p. 32). */
   tileSupply: string[];
   /** Faction Cubes taken from defeated enemies (p. 11). */
@@ -78,6 +90,25 @@ export interface Player {
   /** Full Rounds played without a Town or Settlement: the third one eliminates (p. 11). */
   roundsWithoutBase: number;
   eliminated: boolean;
+  /** Lasting effects of played Ability and Artifact cards (see adventure/cardfx.ts). */
+  cardFx?: {
+    /** Legion artifacts: gold off the next unit recruited or reinforced. */
+    discount?: number;
+    /** Wisdom: the next Spell Book costs less and Searches more. */
+    wisdom?: { discount: number; search: number };
+    /** Tomes: the next Spell of the School needs no Power. Orbs: Power counts double. */
+    freeSchool?: School[];
+    doubleSchool?: School[];
+    ignoreNegativeMorale?: boolean;
+    /** The last Search, for the Pendant of Courage. */
+    lastSearch?: { deck: DeckName; n: number };
+    /** Logistics: where the Main Hero moves at the end of the Turn. */
+    logistics?: Hex;
+    /** Cove Pub: gold off one Reinforcement this Astrologers' Round. */
+    reinforceDiscount?: number;
+    /** Map abilities of units used this Turn (`unitId@round`). */
+    unitUsed?: string[];
+  };
 }
 
 export interface PlacedTile {
@@ -132,12 +163,24 @@ export type Op =
   | { op: "resource-dice"; n: number; chooseOne: boolean }
   | { op: "minor-artifact" }
   | { op: "trade" }
-  | { op: "reinforce"; armyIndex: number; cost: number }
+  | { op: "reinforce"; armyIndex: number; cost: number; price?: Partial<Resources> }
   | { op: "seq"; ops: Op[] }
   | { op: "take"; card: string; from: "artifact-discard" | "own-discard" | "ability-deck"; cost?: number }
   | { op: "discard-top"; deck: DeckName }
   | { op: "remove"; handIndex: number; then?: "gold" | "experience" | "search-own-deck" | "market" | Op }
-  | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; cost?: number };
+  | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; replaceDiscardIndex?: number; cost?: number }
+  /** Remove a card from the Discard Pile (Plane Between Planes). */
+  | { op: "remove-discard"; index: number }
+  /** Terrible Plague: a Pack unit flips to its Few side. */
+  | { op: "flip-few"; armyIndex: number }
+  /** Tavern (p. 79): the chosen enemy discards a random card from their hand. */
+  | { op: "enemy-discard"; player: PlayerId }
+  /** Discard this card from hand (Charm of Mana, Shackles of War). */
+  | { op: "discard-card"; handIndex: number }
+  /** Thieves' Guild: this card of the deck's top 2 goes to its Discard Pile. */
+  | { op: "thieves"; deck: string; fromTop: number }
+  /** Rogues: the top card of the deck goes to its bottom. */
+  | { op: "to-bottom"; deck: string };
 
 export interface NeutralFoe {
   kind: "neutral";
@@ -171,7 +214,11 @@ export interface CombatContext {
   /** Board positions chosen during Combat setup. */
   placements: Partial<Record<Side, Placement[]>>;
   /** Spells cast for their effect per Combat Round (p. 26), and extra allowance from cards. */
-  spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null }>>;
+  spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null; activation?: string; lastEmpower?: string[] }>>;
+  /** Siege: the column the defender put the Gate in (p. 46). */
+  gateCol?: number;
+  /** Rules from Artifacts for this Combat: Recanter's Cloak, Thunder Helmet, Shackles of War, Necklace of Dragonteeth. */
+  rules?: { noZeroPower?: boolean; noSpells?: boolean; drawOnSpell?: Side[]; shackled?: Side[]; spellLimit?: Partial<Record<Side, number>>; coverUsed?: string };
 }
 
 export type AdventurePhase =
@@ -204,7 +251,8 @@ export type NeutralDecks = Record<string, { deck: string[]; discard: string[] }>
 export type Task =
   | { kind: "search"; player: PlayerId; deck: DeckName; n: number; source: string; fromDiscard?: boolean }
   | { kind: "refresh"; player: PlayerId }
-  | { kind: "choice"; player: PlayerId; source: string; options: Op[] };
+  /** `astro`: options built when the choice comes up (Astrologers Proclaim cards, adventure/astrologers.ts). */
+  | { kind: "choice"; player: PlayerId; source: string; options: Op[]; astro?: string };
 
 export interface AdventureState {
   /** Map layout id. */
@@ -224,9 +272,10 @@ export interface AdventureState {
   /** Ability, Artifact and Spell Decks with their Discard Piles (p. 13). */
   decks: Record<DeckName, Pile>;
   queue: Task[];
-  astrologers: { deck: string[]; current: string | null; drawn: number };
-  /** Lasting effects of the current Astrologers Proclaim card. */
-  effects: { extraMp: number; nextIncome: Partial<Resources> };
+  /** `round`: the Round the current card was drawn ("during this round" effects). */
+  astrologers: { deck: string[]; current: string | null; drawn: number; round?: number };
+  /** Lasting effects of the current Astrologers Proclaim card; `used` marks once-only uses of it. */
+  effects: { extraMp: number; nextIncome: Partial<Resources>; used?: string[] };
   /** A victory condition was met: the game ends at the end of this Round (p. 11). */
   victoryPending: PlayerId[];
   /** Who the engine plays: Neutral Units (p. 48) and computer-controlled players. */
@@ -254,7 +303,7 @@ export type AdventureEvent =
   | { type: "experience"; heroId: string; amount: number; level: number }
   | { type: "morale"; player: PlayerId; morale: number }
   | { type: "mp"; heroId: string; amount: number }
-  | { type: "dice"; die: "resource" | "treasure"; faces: (ResourceFace | TreasureFace)[] }
+  | { type: "dice"; die: "resource" | "treasure" | "attack"; faces: (ResourceFace | TreasureFace | -1 | 0 | 1)[] }
   | { type: "not-automated"; location: string }
   | { type: "quick-combat"; heroId: string; hex: Hex }
   | { type: "combat-start"; heroId: string; foe: Foe }
@@ -265,10 +314,12 @@ export type AdventureEvent =
   | { type: "victory-condition"; player: PlayerId }
   | { type: "level-up"; player: PlayerId; level: number }
   | { type: "draw"; player: PlayerId; n: number }
+  | { type: "discard"; player: PlayerId; n: number }
   | { type: "gain-card"; player: PlayerId; card: string; source: string }
   | { type: "remove-card"; player: PlayerId; card: string }
   | { type: "play-card"; player: PlayerId; card: string; option: number; automated: boolean; empower: string[] }
   | { type: "build"; player: PlayerId; slot: BuildingSlot }
+  | { type: "peek"; player: PlayerId; deck: string; cards: string[] }
   | { type: "recruit"; player: PlayerId; unitId: string; variant: string }
   | { type: "hire-hero"; player: PlayerId; heroId: string }
   | { type: "trade"; player: PlayerId; sell: Resource; buy: Resource; times: number }
@@ -285,9 +336,12 @@ export type AdventureAction =
   | { type: "settlement"; resource: Resource }
   | { type: "settlement-reinforce"; armyIndex: number }
   | { type: "siege"; defend: boolean }
-  | { type: "combat-setup"; picks: { armyIndex: number; line: "back" | "front" }[] }
+  /** `gateCol`: where a defender with a Citadel puts the Gate among the Walls (p. 46). */
+  | { type: "combat-setup"; picks: { armyIndex: number; line: "back" | "front" }[]; gateCol?: number }
   | { type: "combat"; action: import("../combat/types.ts").CombatAction }
   | { type: "surrender"; side: Side }
+  /** A Secondary Hero being attacked is defeated at once instead of fighting (p. 40, 44). */
+  | { type: "yield" }
   | { type: "end-turn" }
   /** Start of Turn hand refresh: the hand indexes to discard. */
   | { type: "refresh"; discard: number[] }
@@ -303,21 +357,59 @@ export type AdventureAction =
       handIndex: number;
       option: number;
       target?: string;
+      /** Spells: every unit chosen, in order (the first one defaults to `target`), and spaces on the Combat board. */
+      targets?: string[];
+      spaces?: { col: number; row: number }[];
+      /** Prayer: the Statistic raised. */
+      stat?: "attack" | "defense" | "initiative";
+      /** Map Spells: the Field chosen (Dimension Door, Town Portal, View Earth, Logistics). */
+      hex?: Hex;
+      /** Hand indexes discarded (or Removed) as the card's cost. */
+      discard?: number[];
+      /** Necromancy: the unit of the Unit Deck to Reinforce. */
+      armyIndex?: number;
+      /** Inferno Brimstone Stormclouds: spend a faction cube for +1 Power. */
+      brimstone?: boolean;
       empower?: { handIndex: number; option: number }[];
       school?: School;
     }
   /** Discards a card from hand with no effect (cards that tell you to discard, p. 22). */
   | { type: "discard-card"; player: PlayerId; handIndex: number }
-  | { type: "build"; slot: BuildingSlot }
+  /** A unit's map ability (:map_effect:) on the player's Turn: Satyrs, Rogues (`deck`), Nomads (`hex`). */
+  | { type: "unit-map"; player: PlayerId; armyIndex: number; deck?: string; hex?: Hex }
+  /**
+   * Town Actions (p. 18) may be used during any player's Turn, and in reaction to a Combat being
+   * announced; `player` is who acts (defaults to the current player).
+   */
+  | { type: "build"; slot: BuildingSlot; player?: PlayerId }
+  /** Uses a faction special building (adventure/buildings.ts): `option` is the numbered choice on its text. */
+  | {
+      type: "town-special";
+      player: PlayerId;
+      slot: "special_1" | "special_2";
+      option: number;
+      handIndex?: number;
+      discard?: number[];
+      hex?: Hex;
+      target?: PlayerId;
+      school?: School;
+      deck?: string;
+      count?: number;
+    }
   /** One use of the Population Token: any number of recruits and reinforcements (p. 36). */
-  | { type: "recruit"; recruit: string[]; reinforce: number[] }
-  | { type: "hire-hero"; at: Hex }
-  | { type: "spell-book" }
+  | { type: "recruit"; recruit: string[]; reinforce: number[]; player?: PlayerId }
+  | { type: "hire-hero"; at: Hex; player?: PlayerId }
+  | { type: "spell-book"; player?: PlayerId }
   | { type: "trade"; sell: Resource; buy: Resource; times: number }
   /** A Scenario victory condition the engine does not check, met by `player` (game ends with the Round, p. 11). */
   | { type: "declare-victory"; player: PlayerId }
   /** AI Hero moves and AI cards (p. 49–50): only the engine sends these. */
   | { type: "ai-move"; heroId: string; to: Hex }
   | { type: "ai-card" }
+  /**
+   * Spends the Positive Morale Token (p. 19): draw a card, or discard the listed hand cards and
+   * draw that many. (Rerolling a die is not offered: the engine rolls dice at once.)
+   */
+  | { type: "morale"; player: PlayerId; use: "draw" | "cycle"; discard?: number[] }
   /** Hand-resolved card effects: players apply what the card says (honour system). */
   | { type: "adjust"; player: PlayerId; resources?: Partial<Resources>; mp?: number; draw?: number; morale?: 1 | -1 };

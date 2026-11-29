@@ -51,10 +51,22 @@ export function mayAct(state: AdventureState, action: AdventureAction, seats: re
   const ph = state.phase;
   switch (action.type) {
     case "play-card":
+    case "town-special":
+    case "unit-map":
     case "discard-card":
+    case "morale":
     case "adjust":
     case "declare-victory":
       return seats.includes(action.player);
+    case "build":
+    case "recruit":
+    case "hire-hero":
+    case "spell-book":
+      // Town Actions work during any player's Turn (p. 18).
+      if (action.player) return seats.includes(action.player);
+      return playersToAct(state).some((p) => seats.includes(p));
+    case "yield":
+      return ph.type === "combat-setup" && ph.context.foe.kind === "hero" && seats.includes(sidePlayer(state, ph.context, "defender")!);
     case "surrender":
       return ph.type === "combat" && seats.includes(sideController(state, action.side)!);
     case "combat": {

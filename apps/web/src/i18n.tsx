@@ -4,6 +4,7 @@ import { cardsEn, cardsFr } from "./i18n-cards.ts";
 import { netEn, netFr } from "./i18n-net.ts";
 import { aiEn, aiFr } from "./i18n-ai.ts";
 import { scEn, scFr, townEn, townFr } from "./i18n-scenario.ts";
+import { shellEn, shellFr } from "./i18n-shell.ts";
 
 export type Lang = "fr" | "en";
 
@@ -70,7 +71,38 @@ const fr = {
     flipped: (u: string) => `${u} : retournée sur sa face Few`,
     defeated: (u: string) => `${u} : unité vaincue`,
     retreat: "L'attaquant bat en retraite",
+    wall: (u: string, gate: boolean) => `${u} détruit ${gate ? "la porte" : "une muraille"}`,
+    ability: (u: string, ab: string, target: string | null, n: number | null) => {
+      const T = target ?? "";
+      const label: Record<string, string> = {
+        poison: target ? `pose ${n} cube(s) de poison sur ${T}` : `subit ${n} dégât de poison`,
+        regenerate: `régénère ${n} dégât(s)`,
+        enchant: `soigne ${n} dégât(s) de ${T}`,
+        "spell-damage": `inflige ${n} dégâts magiques à ${T}`,
+        dispel: `dissipe les effets sur ${T}`,
+        lightning: `foudroie ${T} (${n})`,
+        "extra-damage": `inflige ${n} dégât de plus à ${T}`,
+        petrify: `pétrifie ${T}`,
+        weakness: `affaiblit ${T} (−${n} attaque, 2 rounds)`,
+        drain: `draine la vie (${n} dégât(s) soigné(s))`,
+        splash: `touche aussi ${T} (${n})`,
+        "follow-up": `attaque encore : ${T}`,
+        paralyze: `paralyse ${T}`,
+        push: `repousse ${T}`,
+        survive: "survit avec 1 PV (une fois par combat)",
+        summoned: "entre sur le champ de bataille",
+        sorrow: "passe son activation (Chagrin)",
+        berserk: "est pris de folie furieuse",
+        resurrection: "est sauvé par Résurrection",
+        inferno: `fait ${n} touche(s)`,
+      };
+      return `${u} ${label[ab] ?? ab}`;
+    },
     effect: (side: string, source: string, unit: string) => `${side} joue ${source} sur ${unit}`,
+    spell: (side: string, spell: string, targets: string) => `${side} lance ${spell}${targets ? ` sur ${targets}` : ""}`,
+    resisted: (unit: string, spell: string, reason: string) =>
+      `${unit} ${reason === "save" ? "résiste à" : reason === "ongoing" ? "ignore l'effet durable de" : "est immunisé contre"} ${spell}`,
+    undone: (spell: string, by: string) => `${spell} est annulé par ${by}`,
     over: "Fin du combat",
   },
   statAttack: "Attaque",
@@ -81,6 +113,7 @@ const fr = {
   ai: aiFr,
   sc: scFr,
   town: townFr,
+  shell: shellFr,
 };
 
 const en: typeof fr = {
@@ -146,7 +179,38 @@ const en: typeof fr = {
     flipped: (u) => `${u} flips to its Few side`,
     defeated: (u) => `${u} is defeated`,
     retreat: "The attacker retreats",
+    wall: (u, gate) => `${u} destroys ${gate ? "the Gate" : "a Wall"}`,
+    ability: (u, ab, target, n) => {
+      const T = target ?? "";
+      const label: Record<string, string> = {
+        poison: target ? `puts ${n} poison cube(s) on ${T}` : `takes ${n} poison damage`,
+        regenerate: `regenerates ${n} damage`,
+        enchant: `heals ${n} damage on ${T}`,
+        "spell-damage": `deals ${n} spell damage to ${T}`,
+        dispel: `dispels the effects on ${T}`,
+        lightning: `strikes ${T} with lightning (${n})`,
+        "extra-damage": `deals ${n} more damage to ${T}`,
+        petrify: `turns ${T} to stone`,
+        weakness: `weakens ${T} (−${n} Attack, 2 rounds)`,
+        drain: `drains life (${n} damage healed)`,
+        splash: `also hits ${T} (${n})`,
+        "follow-up": `attacks again: ${T}`,
+        paralyze: `paralyzes ${T}`,
+        push: `pushes ${T} back`,
+        survive: "survives with 1 HP (once per Combat)",
+        summoned: "enters the battlefield",
+        sorrow: "skips its activation (Sorrow)",
+        berserk: "goes berserk",
+        resurrection: "is saved by Resurrection",
+        inferno: `scores ${n} hit(s)`,
+      };
+      return `${u} ${label[ab] ?? ab}`;
+    },
     effect: (side: string, source: string, unit: string) => `${side} plays ${source} on ${unit}`,
+    spell: (side: string, spell: string, targets: string) => `${side} casts ${spell}${targets ? ` on ${targets}` : ""}`,
+    resisted: (unit: string, spell: string, reason: string) =>
+      `${unit} ${reason === "save" ? "resists" : reason === "ongoing" ? "ignores the lasting effect of" : "is immune to"} ${spell}`,
+    undone: (spell: string, by: string) => `${spell} is undone by ${by}`,
     over: "Combat over",
   },
   statAttack: "Attack",
@@ -157,6 +221,7 @@ const en: typeof fr = {
   ai: aiEn,
   sc: scEn,
   town: townEn,
+  shell: shellEn,
 };
 
 export type Messages = typeof fr;

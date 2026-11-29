@@ -3,9 +3,11 @@
  * AI Heroes have no Town Board, Resources or Hero Board: a static army, 3 MP, and two decks used in
  * Combat (the AI Deck and the AI Spell Deck).
  */
-import { getVariant, spells, units } from "@heroes/data";
-import { getUnitByUid, statsOf } from "../combat/engine.ts";
-import type { CardEffect, CombatState, CombatUnit, Side } from "../combat/types.ts";
+import { getSpell, getVariant, spells, units } from "@heroes/data";
+import { getUnitByUid, isTower, statsOf } from "../combat/engine.ts";
+import { inBounds, neighbors, unitAt } from "../combat/board.ts";
+import { resolveSpell, SPELL_TARGETING } from "../combat/spells.ts";
+import type { CardEffect, CombatState, CombatUnit, Pos, Side, SpellCast } from "../combat/types.ts";
 import { cardInfo } from "./cards.ts";
 import { shuffle } from "./dice.ts";
 import { fieldAt, tileHexes } from "./core.ts";
@@ -185,6 +187,56 @@ export interface AiCardResult {
   effects: CardEffect[];
   spell: string | null;
   skill: string | null;
+  /** A Spell the engine resolves (combat/spells.ts), with the targets the AI picked. */
+  cast?: SpellCast;
+}
+
+/**
+ * Targets for an AI Spell (p. 51; wiki "Cast a spell"): enemy Spells on the enemy unit with the highest
+ * Defense, friendly ones on the most damaged AI unit, then the one with the highest Defense. The
+ * highest-Power option that resolves on the board is cast.
+ */
+export function aiSpellCast(combat: CombatState, side: Side, spell: string, power: number): SpellCast | null {
+  const id = spell.slice("spell:".length);
+  const tgt = SPELL_TARGETING[id];
+  if (!tgt || tgt.answer) return null;
+  const sp = getSpell(id);
+  const byDefense = (a: CombatUnit, b: CombatUnit) => statsOf(b).defense - statsOf(a).defense;
+  const enemies = combat.units.filter((u) => u.side !== side && !isTower(u)).sort(byDefense);
+  const allies = combat.units.filter((u) => u.side === side && !isTower(u)).sort((a, b) => b.damage - a.damage || byDefense(a, b));
+  const pool = tgt.side === "ally" ? allies : tgt.side === "enemy" ? enemies : [...enemies, ...allies];
+  const targetLists: string[][] = [];
+  if (tgt.units === 0) targetLists.push([]);
+  else {
+    for (let k = 0; k < Math.min(3, pool.length); k++) targetLists.push([...pool.slice(k), ...pool.slice(0, k)].slice(0, tgt.units).map((u) => u.uid));
+    targetLists.push([]);
+  }
+  const onBoard = (p: Pos) => inBounds(p);
+  const spaceLists: Pos[][] = [];
+  if (tgt.spaces === 0) spaceLists.push([]);
+  else {
+    for (const e of enemies) spaceLists.push([e.pos, ...neighbors(e.pos).filter(onBoard)].slice(0, tgt.spaces));
+    for (const e of enemies) for (const n of neighbors(e.pos).filter((p) => onBoard(p) && !unitAt(combat, p))) spaceLists.push([n]);
+    for (const a of allies) for (const n of neighbors(a.pos).filter((p) => onBoard(p) && !unitAt(combat, p))) spaceLists.push([n]);
+  }
+  const tiers = cardInfo(spell)
+    .options.map((o, tier) => ({ o, tier }))
+    .filter(({ o }) => o.power <= power)
+    .sort((a, b) => b.o.power - a.o.power);
+  for (const { tier, o } of tiers) {
+    for (const targets of targetLists) {
+      for (const spaces of spaceLists.slice(0, 24)) {
+        const cast: SpellCast = { spell: id, tier, school: sp.school, level: sp.level, targets, spaces, stat: tgt.stat ? "attack" : undefined, power: o.power };
+        try {
+          resolveSpell(structuredClone(combat), side, cast, "AI");
+          return cast;
+        } catch {
+          // not a legal cast on this board: try the next targets
+        }
+      }
+    }
+  }
+  return null;
 }
 
 /** The highest-Power option of a Spell the AI can cast, as combat effects on its chosen target (wiki "Cast a spell"). */
@@ -252,7 +304,9 @@ export function resolveAiCard(state: AdventureState, player: PlayerId, combat: C
       const spell = ai.spells.deck.shift() ?? "spell:magic_arrow";
       ai.spells.discard.push(spell);
       result.spell = spell;
-      result.effects = castSpell(combat, unit.side, spell, mod);
+      const cast = aiSpellCast(combat, unit.side, spell, mod);
+      if (cast) result.cast = cast;
+      else result.effects = castSpell(combat, unit.side, spell, mod);
       break;
     }
     case "skill":
@@ -287,6 +341,9 @@ export function aiReactionBonus(state: AdventureState, player: PlayerId, combat:
 }
 
 
+/** Combat Spells of a ready-made AI Hero: damage and simple buffs the AI targets well. */
+const AI_DEFAULT_SPELLS = ["magic_arrow", "lightning_bolt", "fireball", "haste", "slow", "cure", "implosion", "chain_lightning"];
+
 /**
  * A ready-made AI Hero for skirmishes outside Campaigns: the Faction's three units (Bronze and Silver
  * Packs, a Gold Few), four Might cards and two Magic cards, and the Spells the engine can cast.
@@ -299,9 +356,6 @@ export function defaultAiHero(faction: import("@heroes/data").Faction): AiHeroSe
     { unitId: tierUnit("silver")!, variant: "pack" },
     { unitId: tierUnit("gold")!, variant: "few" },
   ].filter((u) => u.unitId);
-  const castable = spells
-    .filter((sp) => cardInfo(`spell:${sp.id}`).options.some((o) => o.effects?.some((e) => e.kind === "damage" || e.kind === "buff" || e.kind === "heal")))
-    .map((sp) => sp.id)
-    .slice(0, 8);
+  const castable = AI_DEFAULT_SPELLS.filter((id) => spells.some((sp) => sp.id === id));
   return { deck: { might: 4, magic: 2, skill: 0 }, spells: castable, skill: null, army };
 }

@@ -37,8 +37,9 @@ export function AdventureSetupScreen({ onStart }: { onStart: (setup: AdventureSe
     const fixed = m.startsWith("hunt-") ? [] : seatFactions(m);
     const campaign = SCENARIOS.find((x) => x.id === sc)?.kind === "campaign";
     // Seats whose Starting Tile is fixed take its Faction; the others keep theirs when it is still free.
-    const taken = new Set(fixed.filter(Boolean));
     setPlayers((prev) => {
+      // Built inside the updater: React may run it twice (StrictMode), and a shared Set would run out of Factions.
+      const taken = new Set(fixed.filter(Boolean));
       const next = prev.map((p, i) => {
         const f = fixed[i];
         if (f) return { ...p, faction: f, hero: p.faction === f ? p.hero : defaultHero(f).id };

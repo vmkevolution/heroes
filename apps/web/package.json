@@ -6,19 +6,27 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:offline": "vite build && node scripts/offline.mjs",
+    "build:offline": "HEROES_OFFLINE=1 vite build --outDir dist-build-offline && node scripts/offline.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@capacitor/android": "^8.6.3",
+    "@capacitor/core": "^8.6.3",
+    "@capacitor/ios": "^8.6.3",
     "@heroes/data": "*",
     "@heroes/engine": "*",
+    "@react-three/drei": "^10.0.4",
+    "@react-three/fiber": "^9.0.4",
     "peerjs": "^1.5.4",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "three": "^0.170.0"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.6.3",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.170.0",
     "@vitejs/plugin-react": "^6.1.2",
     "vite": "^8.3.5"
   }

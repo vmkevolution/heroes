@@ -6,7 +6,7 @@ import { useSession, type Session, type SessionMode } from "../net/session.ts";
 import { AdventureScreen } from "./AdventureScreen.tsx";
 
 /** Runs an adventure game in one of the session modes, with the save / invite panel beside the map. */
-export function GameScreen({ mode, onHost }: { mode: SessionMode; onHost: (record: GameRecord) => void }) {
+export function GameScreen({ mode, onHost, onExit }: { mode: SessionMode; onHost: (record: GameRecord) => void; onExit?: () => void }) {
   const { t } = useI18n();
   const session = useSession(mode, t.net.notYourTurn);
   if (!session.state) {
@@ -24,6 +24,7 @@ export function GameScreen({ mode, onHost }: { mode: SessionMode; onHost: (recor
       onAction={session.act}
       local={session.local}
       session={<SessionPanel session={session} onHost={onHost} />}
+      onExit={onExit}
     />
   );
 }

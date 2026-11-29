@@ -7,7 +7,7 @@ import { getTown, getVariant, type BuildingSlot } from "@heroes/data";
 import { aiUnitAction } from "../combat/ai.ts";
 import { getUnitByUid, waitingFor } from "../combat/engine.ts";
 import type { CombatAction, Side } from "../combat/types.ts";
-import { handLimit, playerLevel } from "./cardplay.ts";
+import { handLimitOf } from "./cardplay.ts";
 import { fieldAt, tileHexes } from "./core.ts";
 import { actingPlayer, applyInPlace, currentPlayer, discoverableTiles, getHero, getPlayer, IllegalAction, legalMoves, sidePlayer, stepAdventure, totalMp } from "./engine.ts";
 import { hexKey, hexNeighbors, sameHex, type Hex } from "./hex.ts";
@@ -226,7 +226,7 @@ function candidates(state: AdventureState, player: PlayerId): AdventureAction[] 
   switch (ph.type) {
     case "refresh": {
       const p = getPlayer(state, ph.player);
-      const extra = Math.max(0, p.hand.length - handLimit(playerLevel(state, p.id)));
+      const extra = Math.max(0, p.hand.length - handLimitOf(state, p));
       return [{ type: "refresh", discard: Array.from({ length: extra }, (_, i) => i) }];
     }
     case "search":

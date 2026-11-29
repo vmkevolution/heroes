@@ -149,7 +149,7 @@ describe("ranged units", () => {
 
   it("may move one space after shooting", () => {
     let s = createCombat({
-      attacker: [{ unitId: "marksmen", variant: "pack", pos: { col: 1, row: 1 } }],
+      attacker: [{ unitId: "marksmen", variant: "few", pos: { col: 1, row: 1 } }],
       defender: [{ unitId: "zombies", variant: "few", pos: { col: 3, row: 3 } }],
       rng: scripted(1),
       options: { reactions: false },

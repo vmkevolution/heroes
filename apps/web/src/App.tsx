@@ -5,6 +5,7 @@ import { SetupScreen, type CombatConfig } from "./screens/SetupScreen.tsx";
 import { CombatScreen } from "./screens/CombatScreen.tsx";
 import { AdventureSetupScreen } from "./screens/AdventureSetupScreen.tsx";
 import { GameScreen, JoinScreen, LoadPanel } from "./screens/GameScreen.tsx";
+import { InstallPanel } from "./screens/InstallPanel.tsx";
 import { decodeRecord } from "./net/codec.ts";
 import { newRoomId } from "./net/transport.ts";
 import type { SessionMode } from "./net/session.ts";
@@ -45,6 +46,10 @@ export function App() {
 
   return (
     <div className="app">
+      <div className="rotate-hint" aria-hidden="true">
+        <span>⟳</span>
+        <p>{t.shell.rotate}</p>
+      </div>
       <header className="topbar">
         <h1>{t.appTitle}</h1>
         <div className="topbar-actions">
@@ -71,6 +76,7 @@ export function App() {
               <span>{t.adv.modeCombatHint}</span>
             </button>
             <LoadPanel onLoad={(record) => play({ kind: "local", record })} />
+            <InstallPanel />
           </div>
         )}
         {screen.kind === "combat-setup" && (
@@ -89,7 +95,7 @@ export function App() {
         {screen.kind === "join" && (
           <JoinScreen room={screen.room} onJoin={(name) => play({ kind: "guest", room: screen.room, name })} />
         )}
-        {screen.kind === "game" && <GameScreen key={screen.key} mode={screen.mode} onHost={host} />}
+        {screen.kind === "game" && <GameScreen key={screen.key} mode={screen.mode} onHost={host} onExit={() => setScreen({ kind: "home" })} />}
       </main>
       <footer className="footer">{t.ruleRef}</footer>
     </div>

@@ -4,8 +4,8 @@
  */
 import { getVariant, type Tier } from "@heroes/data";
 import { distance, isAdjacent } from "./board.ts";
-import { getUnitByUid, legalMoves, legalTargets, statsOf } from "./engine.ts";
-import type { CombatAction, CombatState, CombatUnit, Pos } from "./types.ts";
+import { getUnitByUid, isTower, legalMoves, legalTargets, legalWallTargets, statsOf } from "./engine.ts";
+import { WALL_ROW, type CombatAction, type CombatState, type CombatUnit, type Pos } from "./types.ts";
 
 /** Tier order for each attacking tier (p. 48; wiki "AI" table): same tier, then lower descending, then higher ascending. */
 const TIER_ORDER: Record<Tier, Tier[]> = {
@@ -17,6 +17,7 @@ const TIER_ORDER: Record<Tier, Tier[]> = {
 
 /** Units without a tier (Creature Bank units, p. 66) are attacked last; the Arrow Tower counts as Silver (p. 48). */
 export function tierOf(u: Pick<CombatUnit, "unitId" | "variant">): Tier | null {
+  if (isTower(u)) return "silver";
   return getVariant(u.unitId, u.variant).tier ?? null;
 }
 
@@ -57,6 +58,11 @@ export function aiUnitAction(state: CombatState, uid: string): CombatAction {
   const best = pickTarget(u, targets);
   if (best) return { type: "attack", uid, targetUid: best.uid };
   const moves = legalMoves(state, uid);
+  // Sieges: with no enemy in reach, attackers go for the closest Wall (p. 48).
+  const walls = u.side === "attacker" ? legalWallTargets(state, uid) : [];
+  if (walls.length && !enemies.some((e) => !isTower(e) && moves.some((m) => isAdjacent(m, e.pos)))) {
+    return { type: "attack-wall", uid, col: walls.sort((a, b) => Math.abs(a - u.pos.col) - Math.abs(b - u.pos.col))[0]! };
+  }
   if (ph.attacked || !moves.length || !enemies.length || statsOf(u).type === "ranged") return { type: "end-activation", uid };
 
   // Enemies this unit could attack after moving, with the closest space next to each.
@@ -69,8 +75,14 @@ export function aiUnitAction(state: CombatState, uid: string): CombatAction {
   );
   if (goal) return { type: "move", uid, to: reachable.find((x) => x.e === goal)!.cell };
 
-  // Nothing in reach: close in on the preferred target.
-  const far = pickTarget(u, enemies)!;
+  // Nothing in reach: close in on the preferred target, or on a standing Wall in a siege.
+  const standing = state.walls?.filter((w) => !w.destroyed) ?? [];
+  if (u.side === "attacker" && standing.length && statsOf(u).type !== "flying") {
+    const wallCells = standing.map((w) => ({ col: w.col, row: WALL_ROW - 1 }));
+    const step = [...moves].sort((a, b) => Math.min(...wallCells.map((c) => distance(a, c))) - Math.min(...wallCells.map((c) => distance(b, c))))[0]!;
+    if (Math.min(...wallCells.map((c) => distance(step, c))) < Math.min(...wallCells.map((c) => distance(u.pos, c)))) return { type: "move", uid, to: step };
+  }
+  const far = pickTarget(u, enemies.filter((e) => !isTower(e))) ?? pickTarget(u, enemies)!;
   const step = [...moves].sort((a, b) => distance(a, far.pos) - distance(b, far.pos) || a.row - b.row || a.col - b.col)[0]!;
   if (distance(step, far.pos) >= distance(u.pos, far.pos)) return { type: "end-activation", uid };
   return { type: "move", uid, to: step };

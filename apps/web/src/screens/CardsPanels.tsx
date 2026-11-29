@@ -7,12 +7,22 @@ import {
   canUseSpellBook,
   cardInfo,
   expertLimit,
+  astroHandLimit,
   handLimit,
   HIRE_COST,
   hireSpots,
   playerLevel,
   recruitable,
+  SPELL_TARGETING,
+  cardNeeds,
+  cardPower,
   TRADE_RATES,
+  fieldAt,
+  hexDistance,
+  hexKey,
+  mainHero,
+  marksAt,
+  tileHexes,
   type AdventureAction,
   type AdventureState,
   type CombatState,
@@ -138,16 +148,21 @@ export function HandPanel({
   act,
   context,
   title,
+  big = false,
+  initialSelected = null,
 }: {
   state: AdventureState;
   player: Player;
   act: (a: AdventureAction) => void;
   context: HandContext;
   title?: string;
+  /** Large cards, for the Hero and cards tab. */
+  big?: boolean;
+  initialSelected?: number | null;
 }) {
   const { t } = useI18n();
   const c = t.cards;
-  const [selected, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(initialSelected);
   const level = playerLevel(state, player.id);
   const card = selected !== null ? player.hand[selected] : undefined;
   return (
@@ -155,7 +170,7 @@ export function HandPanel({
       <h3>
         {title ?? c.handOf(player.name)}{" "}
         <span className="muted small">
-          · {c.handLimit(handLimit(level))} · {c.experts(player.expertUsed, expertLimit(level))}
+          · {c.handLimit(astroHandLimit(state, handLimit(level)))} · {c.experts(player.expertUsed, expertLimit(level))}
         </span>
       </h3>
       <p className="muted small">{c.deckCount(player.deck.length, player.hand.length, player.discard.length)}</p>
@@ -167,7 +182,7 @@ export function HandPanel({
       {player.hand.length === 0 ? (
         <p className="muted">{c.noCards}</p>
       ) : (
-        <div className="card-row">
+        <div className={`card-row ${big ? "big" : ""}`}>
           {player.hand.map((h, i) => (
             <CardThumb key={`${h}-${i}`} card={h} selected={selected === i} onClick={() => setSelected(selected === i ? null : i)} />
           ))}
@@ -213,16 +228,37 @@ function PlayCard({
   const [empower, setEmpower] = useState<number[]>([]);
   const [target, setTarget] = useState<string>("");
   const [school, setSchool] = useState<string>("fire");
+  const [more, setMore] = useState<string[]>([]);
+  const [spaces, setSpaces] = useState<string[]>([]);
+  const [stat, setStat] = useState<"attack" | "defense" | "initiative">("attack");
+  const [hex, setHex] = useState<string>("");
+  const spec = info.kind === "spell" ? SPELL_TARGETING[info.id] : undefined;
+  const needs = info.options.map((o) => cardNeeds(o.effects));
+  const unitCount = Math.max(spec?.units ?? 0, ...needs.map((n) => n.units));
+  const spaceCount = Math.max(spec?.spaces ?? 0, ...needs.map((n) => n.spaces));
+  const wantsDiscard = needs.some((n) => n.discard !== undefined);
+  const wantsArmy = needs.some((n) => n.army);
+  const [discard, setDiscard] = useState<number[]>([]);
+  const [armyIndex, setArmyIndex] = useState<string>("");
+  const [brimstone, setBrimstone] = useState(false);
+  const cubes = player.faction === "inferno" && player.town.buildings.includes("special_2") ? (player.town.cubes ?? 0) : 0;
   const needsTarget = (o: (typeof info.options)[number]) =>
-    !!context.combat && !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff");
+    !!context.combat && (spec ? spec.units > 0 : unitCount > 0 || !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff"));
+  const hexMode = info.kind === "spell" && ["dimension_door", "town_portal", "view_earth"].includes(info.id) ? info.id : needs.some((n) => n.hex) ? "logistics" : null;
+  const mapHexes = hexMode ? spellHexes(state, player, hexMode) : [];
+  const cells = Array.from({ length: 20 }, (_, i) => ({ col: i % 4, row: Math.floor(i / 4) }));
   // Cards that can pay for a Spell's Power: other Spells (+1) and cards with a +Power effect.
   const powerCards = player.hand
     .map((card, i) => ({ card, i }))
     .filter(({ i }) => i !== index)
     .map(({ card, i }) => {
       const ci = cardInfo(card);
-      const n = ci.kind === "spell" ? 1 : (ci.options[0]?.effects ?? []).reduce((s, e) => s + (e.kind === "power" && !e.school ? e.n : 0), 0);
-      return { card, i, n };
+      const spellSchool = (info.school ?? school) as "fire";
+      // The option giving the most Power to this Spell (Orbs and School cards give theirs on the Expert side).
+      const best = ci.options
+        .map((o, option) => ({ option, n: ci.kind === "spell" ? 1 : cardPower(o.effects, spellSchool, 0) }))
+        .sort((x, y) => y.n - x.n)[0] ?? { option: 0, n: 0 };
+      return { card, i, n: best.n, option: best.option };
     })
     .filter((x) => x.n > 0);
   const power = powerCards.filter((x) => empower.includes(x.i)).reduce((s, x) => s + x.n, 0);
@@ -264,16 +300,95 @@ function PlayCard({
           </select>
         </label>
       )}
-      {info.options.some(needsTarget) && (
+      {info.options.some(needsTarget) &&
+        Array.from({ length: Math.max(1, unitCount) }, (_, k) => (
+          <label key={`u${k}`} className="small">
+            {c.target}
+            {k > 0 ? ` ${k + 1}` : ""}{" "}
+            <select
+              value={k === 0 ? target : (more[k - 1] ?? "")}
+              onChange={(e) => (k === 0 ? setTarget(e.target.value) : setMore(Object.assign([...more], { [k - 1]: e.target.value })))}
+            >
+              <option value="">{c.chooseTarget}</option>
+              {units.map((u) => (
+                <option key={u.uid} value={u.uid}>
+                  {context.unitNames.get(u.uid) ?? u.uid} ({u.side === context.side ? "✓" : "✗"})
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      {context.combat &&
+        Array.from({ length: spaceCount }, (_, k) => (
+          <label key={`s${k}`} className="small">
+            {c.space(k + 1)}{" "}
+            <select value={spaces[k] ?? ""} onChange={(e) => setSpaces(Object.assign([...spaces], { [k]: e.target.value }))}>
+              <option value="">{c.chooseSpace}</option>
+              {cells.map((p) => (
+                <option key={`${p.col},${p.row}`} value={`${p.col},${p.row}`}>
+                  {c.cell(p.col, p.row)}
+                </option>
+              ))}
+            </select>
+          </label>
+        ))}
+      {spec?.stat && (
         <label className="small">
-          {c.target}{" "}
-          <select value={target} onChange={(e) => setTarget(e.target.value)}>
-            <option value="">{c.chooseTarget}</option>
-            {units.map((u) => (
-              <option key={u.uid} value={u.uid}>
-                {context.unitNames.get(u.uid) ?? u.uid} ({u.side === context.side ? "✓" : "✗"})
+          {c.stat}{" "}
+          <select value={stat} onChange={(e) => setStat(e.target.value as typeof stat)}>
+            {spec.stat.map((k) => (
+              <option key={k} value={k}>
+                {c.stats[k]}
               </option>
             ))}
+          </select>
+        </label>
+      )}
+      {mapHexes.length > 0 && (
+        <label className="small">
+          {c.field}{" "}
+          <select value={hex} onChange={(e) => setHex(e.target.value)}>
+            <option value="">{c.chooseField}</option>
+            {mapHexes.map((h) => (
+              <option key={hexKey(h.hex)} value={hexKey(h.hex)}>
+                {h.label}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {spec?.answer && <p className="muted small">{c.answerHint}</p>}
+      {wantsDiscard && (
+        <div className="empower">
+          <span className="muted small">{c.discardCost}</span>
+          {player.hand.map((h, i) =>
+            i === index ? null : (
+              <label key={i} className="chk">
+                <input type="checkbox" checked={discard.includes(i)} onChange={() => setDiscard(discard.includes(i) ? discard.filter((x) => x !== i) : [...discard, i])} />
+                {cardInfo(h).name}
+              </label>
+            ),
+          )}
+        </div>
+      )}
+      {info.kind === "spell" && cubes > 0 && context.combat && (
+        <label className="chk small">
+          <input type="checkbox" checked={brimstone} onChange={() => setBrimstone(!brimstone)} />
+          {c.brimstone(cubes)}
+        </label>
+      )}
+      {wantsArmy && (
+        <label className="small">
+          {c.armyUnit}{" "}
+          <select value={armyIndex} onChange={(e) => setArmyIndex(e.target.value)}>
+            <option value="">{c.chooseTarget}</option>
+            {player.army.map((u, i) =>
+              u.variant === "few" ? (
+                <option key={i} value={i}>
+                  {unitName(u.unitId)}
+                </option>
+              ) : null,
+            )}
           </select>
         </label>
       )}
@@ -294,7 +409,14 @@ function PlayCard({
                     handIndex: index,
                     option: i,
                     target: target || undefined,
-                    empower: empower.map((handIndex) => ({ handIndex, option: 0 })),
+                    targets: spec || unitCount > 1 ? [target, ...more].filter(Boolean) : undefined,
+                    discard: wantsDiscard ? discard : undefined,
+                    armyIndex: armyIndex ? Number(armyIndex) : undefined,
+                    brimstone: brimstone || undefined,
+                    spaces: spaces.filter(Boolean).map((k) => ({ col: Number(k.split(",")[0]), row: Number(k.split(",")[1]) })),
+                    stat: spec?.stat ? stat : undefined,
+                    hex: hex ? { q: Number(hex.split(",")[0]), r: Number(hex.split(",")[1]) } : undefined,
+                    empower: empower.map((handIndex) => ({ handIndex, option: powerCards.find((x) => x.i === handIndex)?.option ?? 0 })),
                     school: info.school === null && info.kind === "spell" ? (school as "fire") : undefined,
                   })
                 }
@@ -317,6 +439,64 @@ function PlayCard({
   );
 }
 
+/** Special buildings used during a Combat: Cage of Warlords, Hall of Valhalla, Cover of Darkness. */
+export function CombatBuildings({ state, player, act }: { state: AdventureState; player: Player; act: (a: AdventureAction) => void }) {
+  const { t } = useI18n();
+  const c = t.cards;
+  const town = getTown(player.faction);
+  const uses: { slot: "special_1" | "special_2"; option: number; label: string }[] = [];
+  const built = (slot: "special_1" | "special_2") => player.town.buildings.includes(slot);
+  const name = (slot: string) => town.buildings.find((b) => b.slot === slot)?.name ?? slot;
+  if (player.faction === "fortress" && built("special_2") && (player.town.cubes ?? 0) > 0) {
+    uses.push({ slot: "special_2", option: 0, label: `${name("special_2")} : +1 ${t.statAttack}` });
+    uses.push({ slot: "special_2", option: 1, label: `${name("special_2")} : +1 ${t.statDefense}` });
+  }
+  if (player.faction === "stronghold" && built("special_1")) uses.push({ slot: "special_1", option: 0, label: `${name("special_1")} : +1 ${t.statAttack}` });
+  if (player.faction === "necropolis" && built("special_2")) uses.push({ slot: "special_2", option: 1, label: name("special_2") });
+  if (uses.length === 0) return null;
+  return (
+    <div className="buttons combat-buildings">
+      {uses.map((u) => (
+        <button key={`${u.slot}${u.option}`} className="btn small" onClick={() => act({ type: "town-special", player: player.id, slot: u.slot, option: u.option })}>
+          🏰 {u.label}
+        </button>
+      ))}
+      <span className="muted small">{c.buildingsInCombat}</span>
+    </div>
+  );
+}
+
+/** Fields a Map Spell can be cast on: nearby Fields, your Towns, enemy Mines. */
+export function spellHexes(state: AdventureState, player: Player, spell: string): { hex: Hex; label: string }[] {
+  const hero = mainHero(state, player.id);
+  if (!hero) return [];
+  const out: { hex: Hex; label: string }[] = [];
+  const seen = new Set<string>();
+  for (const tile of state.tiles) {
+    if (!tile.faceUp) continue;
+    for (const h of tileHexes(tile)) {
+      const k = hexKey(h);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const f = fieldAt(state, h);
+      if (!f) continue;
+      const loc = f.field.location;
+      const d = hexDistance(hero.pos, h);
+      const flag = marksAt(state, h).flag;
+      const ok =
+        spell === "logistics"
+          ? d === 1 && f.field.location === "empty_field" && !state.heroes.some((x) => hexKey(x.pos) === k)
+          : spell === "dimension_door"
+          ? d > 0 && d <= 3
+          : spell === "town_portal"
+            ? (loc === "town" || loc === "settlement" || loc === "random_town") && flag === player.id
+            : loc === "mine" && !!flag && flag !== player.id && d <= 3;
+      if (ok) out.push({ hex: h, label: `${loc} (${k}) · ${d}` });
+    }
+  }
+  return out.sort((a, b) => hexDistance(hero.pos, a.hex) - hexDistance(hero.pos, b.hex));
+}
+
 // ---------------------------------------------------------------------------
 // Phases: hand refresh, Search, option lists
 
@@ -326,7 +506,7 @@ export function RefreshBox({ state, act }: { state: AdventureState; act: (a: Adv
   const [discard, setDiscard] = useState<number[]>([]);
   if (ph.type !== "refresh") return null;
   const p = state.players.find((x) => x.id === ph.player)!;
-  const limit = handLimit(playerLevel(state, p.id));
+  const limit = astroHandLimit(state, handLimit(playerLevel(state, p.id)));
   const tooMany = p.hand.length - discard.length > limit;
   return (
     <div className="panel phase">
@@ -420,7 +600,7 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
       return c.opTrade;
     case "reinforce": {
       const u = player.army[op.armyIndex];
-      return c.opReinforce(u ? unitName(u.unitId) : "?", gold(op.cost));
+      return c.opReinforce(u ? unitName(u.unitId) : "?", op.price ? resText(op.price) : gold(op.cost));
     }
     case "take":
       return (
@@ -449,11 +629,26 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
     }
     case "stat": {
       const name = `${op.empowered ? "★ " : ""}${cardInfo(`stat:${op.stat}`).name}`;
-      const replaced = op.replaceHandIndex !== undefined ? player.hand[op.replaceHandIndex] : undefined;
+      const replaced =
+        op.replaceHandIndex !== undefined ? player.hand[op.replaceHandIndex] : op.replaceDiscardIndex !== undefined ? player.discard[op.replaceDiscardIndex] : undefined;
       return c.opStat(name, replaced ? cardInfo(replaced).name : "", gold(op.cost));
     }
     case "seq":
       return op.ops.map((o) => String(describeOp(o, player, t))).join(" + ");
+    case "enemy-discard":
+      return c.opEnemyDiscard(op.player.replace(/^p/, ""));
+    case "discard-card":
+      return c.opDiscardCard(player.hand[op.handIndex] ? cardInfo(player.hand[op.handIndex]!).name : "?");
+    case "thieves":
+      return c.opThieves(op.fromTop + 1);
+    case "to-bottom":
+      return c.opToBottom;
+    case "remove-discard":
+      return c.opRemoveDiscard(player.discard[op.index] ? cardInfo(player.discard[op.index]!).name : "?");
+    case "flip-few": {
+      const u = player.army[op.armyIndex];
+      return c.opFlipFew(u ? unitName(u.unitId) : "?");
+    }
   }
 }
 

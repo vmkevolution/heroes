@@ -6,11 +6,21 @@ import { IllegalAction } from "../combat/engine.ts";
 import type { Side } from "../combat/types.ts";
 import { shuffle } from "./dice.ts";
 import { cardInfo, type CardInfo, type DeckName, type Effect } from "./cards.ts";
+import { getSpell } from "@heroes/data";
+import { spellDiscards, spellPowerModifier, SPELL_TARGETING } from "../combat/spells.ts";
+import { cardPower, findSpell, resolveCardFx, type FxEnv } from "./cardfx.ts";
+import { brimstonePower } from "./buildings.ts";
+import { astro, astroHandLimit, astroOnce, astroOptions, astroSchoolPower } from "./astrologers.ts";
+import { fieldAt } from "./engine.ts";
+import { hexDistance, sameHex, type Hex } from "./hex.ts";
+import { categoryOf } from "./locations.ts";
 import { changeMorale, gain, gainMp, getHero, getPlayer, levelFor, log } from "./core.ts";
 import type { AdventureAction, AdventureState, CombatContext, Hero, Player, PlayerId, Task } from "./types.ts";
 
 /** Hand Limit from the Level Tracker: 4 → 5 (III) → 6 (V) → 7 (VII) (p. 21). */
 export const handLimit = (level: number) => (level >= 7 ? 7 : level >= 5 ? 6 : level >= 3 ? 5 : 4);
+/** The Hand Limit with the Astrologers' changes (Profuse Growth, Restart). */
+export const handLimitOf = (state: AdventureState, p: Player) => astroHandLimit(state, handLimit(playerLevel(state, p.id)));
 /** Expert Effects per Round: one more at Levels II, IV and VI (p. 21). */
 export const expertLimit = (level: number) => (level >= 6 ? 3 : level >= 4 ? 2 : level >= 2 ? 1 : 0);
 /** Levels that Search (2) the Ability Deck, and the ones that give Specialty IV and VI (p. 21). */
@@ -88,6 +98,7 @@ export function removeFromHand(state: AdventureState, p: Player, index: number):
   const card = p.hand[index];
   if (!card) throw new IllegalAction("no such card in hand");
   p.hand.splice(index, 1);
+  (p.removed ??= []).push(card);
   log(state, { type: "remove-card", player: p.id, card });
   return card;
 }
@@ -109,7 +120,7 @@ export function flushQueue(state: AdventureState) {
     switch (task.kind) {
       case "refresh":
         if (p.hand.length === 0) {
-          drawCards(state, p, handLimit(playerLevel(state, p.id)));
+          drawCards(state, p, handLimitOf(state, p));
           continue;
         }
         state.phase = { type: "refresh", player: p.id };
@@ -119,8 +130,9 @@ export function flushQueue(state: AdventureState) {
         break;
       case "choice": {
         const hero = mainHero(state, p.id);
-        if (!hero || task.options.length === 0) continue;
-        state.phase = { type: "choice", choice: { kind: "options", heroId: hero.id, source: task.source, options: task.options } };
+        const options = task.astro ? astroOptions(state, p, task) : task.options;
+        if (!hero || options.length === 0) continue;
+        state.phase = { type: "choice", choice: { kind: "options", heroId: hero.id, source: task.source, options } };
         break;
       }
     }
@@ -128,6 +140,14 @@ export function flushQueue(state: AdventureState) {
 }
 
 function startSearch(state: AdventureState, p: Player, deck: DeckName, n: number, source: string, fromDiscard: boolean) {
+  (p.cardFx ??= {}).lastSearch = { deck, n };
+  // Basic X Magic (Permanent): take the first Spell of the School instead of Searching the Spell Deck.
+  const basic = p.permanent?.match(/^ability\+?:basic_(air|earth|fire|water)_magic$/);
+  if (deck === "spell" && !fromDiscard && basic) {
+    findSpell(state, p, (c) => getSpell(c.slice("spell:".length)).school === basic[1]);
+    return;
+  }
+  if (deck === "spell" && astro(state, "spells")) n = Math.max(n, 4); // Astrologers: Search (4) the Spell deck
   tidyPile(state, deck);
   const pile = state.decks[deck];
   if (pile.deck.length === 0 && pile.discard.length === 0) return;
@@ -141,7 +161,7 @@ export function applyRefresh(state: AdventureState, discard: number[]) {
   const ph = state.phase;
   if (ph.type !== "refresh") throw new IllegalAction("no hand to refresh");
   const p = getPlayer(state, ph.player);
-  const limit = handLimit(playerLevel(state, p.id));
+  const limit = handLimitOf(state, p);
   const idx = [...new Set(discard)].sort((a, b) => b - a);
   if (idx.some((i) => i < 0 || i >= p.hand.length)) throw new IllegalAction("no such card in hand");
   if (p.hand.length - idx.length > limit) throw new IllegalAction(`discard down to your Hand Limit of ${limit} (p. 17)`);
@@ -238,16 +258,19 @@ function spellState(ctx: CombatContext, side: Side, round: number) {
   return s;
 }
 
-/** Power a card gives when played to empower a Spell (p. 26): its +Power effect, or +1 for any Spell. */
-function powerOf(info: CardInfo, option: number): number {
-  if (info.kind === "spell") return 1;
-  const fx = info.options[option]?.effects ?? [];
-  return fx.reduce((n, e) => n + (e.kind === "power" && !e.school ? e.n : 0), 0);
+/** Map Spells: where the Hero goes, or which Mine changes hands (resolved by adventure/engine.ts). */
+export interface MapSpellResult {
+  move?: { heroId: string; to: Hex };
+  mine?: Hex;
+  /** Diplomacy: the Neutral Combat is skipped and the Field visited. */
+  skipCombat?: boolean;
 }
+
 
 export interface PlayResult {
   /** Combat actions the engine must run for the card, in order. */
   combat: import("../combat/types.ts").CombatAction[];
+  map: MapSpellResult;
 }
 
 export function playCard(state: AdventureState, a: Extract<AdventureAction, { type: "play-card" }>): PlayResult {
@@ -278,14 +301,29 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
   } else if (ph.type === "turn") {
     if (state.players[state.current]!.id !== p.id) throw new IllegalAction("cards are played on your own Turn (p. 22)");
     if (opt.timing.includes("activation")) throw new IllegalAction("Activation effects are played in Combat (p. 22)");
+  } else if (ph.type === "combat-setup" && opt.effects?.some((e) => e.kind === "card" && e.fx.k === "diplomacy")) {
+    // Diplomacy answers a Combat with Neutral Units as it begins.
   } else {
     throw new IllegalAction("finish the current step first");
   }
 
   // Expert Effects available this Round (p. 24).
   const empower = a.empower ?? [];
-  const used = [a.handIndex, ...empower.map((e) => e.handIndex)];
+  const discards = a.discard ?? [];
+  const used = [a.handIndex, ...empower.map((e) => e.handIndex), ...discards];
   if (new Set(used).size !== used.length) throw new IllegalAction("each card is played once");
+  if (discards.some((i) => !p.hand[i])) throw new IllegalAction("no such card in hand");
+  // Cards discarded as a cost: exactly n, up to n, or any number (card texts).
+  const allFx = [...(opt.effects ?? []), ...empower.flatMap((e) => cardInfo(p.hand[e.handIndex] ?? "stat:power").options[e.option]?.effects ?? [])];
+  const cost = allFx.flatMap((e) => (e.kind === "card" && e.fx.k === "discard" ? [e.fx] : []));
+  const removes = allFx.some((e) => e.kind === "card" && (e.fx.k === "remove-search" || e.fx.k === "remove-other"));
+  for (const c of cost) {
+    if (c.n !== undefined && discards.length !== c.n) throw new IllegalAction(`discard ${c.n} card(s) to play this`);
+    if (c.upTo !== undefined && discards.length > c.upTo) throw new IllegalAction(`discard up to ${c.upTo} cards`);
+  }
+  if (removes && discards.length !== 1) throw new IllegalAction("choose the card to Remove");
+  if (cost.length === 0 && !removes && discards.length > 0) throw new IllegalAction("this card does not discard cards");
+  const school0 = info.kind === "spell" ? (info.school ?? a.school ?? null) : null;
   let experts = opt.expert ? 1 : 0;
   let power = 0;
   for (const e of empower) {
@@ -294,13 +332,14 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
     const ci = cardInfo(c);
     if (!ci.options[e.option]) throw new IllegalAction("pick one of the card's effects");
     if (ci.options[e.option]!.expert) experts += 1;
-    power += powerOf(ci, e.option);
+    power += ci.kind === "spell" ? 1 : cardPower(ci.options[e.option]!.effects, school0, discards.length);
   }
   if (p.expertUsed + experts > expertLimit(playerLevel(state, p.id))) {
     throw new IllegalAction("no Expert Effect left this Round (p. 24)");
   }
 
-  const result: PlayResult = { combat: [] };
+  const result: PlayResult = { combat: [], map: {} };
+  let castPower = 0;
   if (info.kind === "spell") {
     const school = info.school ?? a.school ?? null;
     if (p.permanent) {
@@ -308,31 +347,99 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
         if (e.kind === "power" && e.school && e.school === school) power += e.n;
       }
     }
-    if (power < opt.power) throw new IllegalAction(`this effect needs ${opt.power} Power (p. 26)`);
+    if (ctx && side && ph.type === "combat") {
+      // Units on the board change the Power of a Spell (Pegasi, Elementals (Pack), Magi (Pack)).
+      const cph = ph.combat.phase;
+      const activation = cph.type === "activation" ? `${ph.combat.round}:${cph.uid}` : null;
+      const s0 = spellState(ctx, side, ph.combat.round);
+      power = Math.max(0, power + spellPowerModifier(ph.combat, side, school, activation !== null && s0.activation !== activation));
+      if (activation) s0.activation = activation;
+    }
+    if (a.brimstone) power += brimstonePower(p); // Inferno: one faction cube for +1 Power
+    // Astrologers: Blue Sky, Scorched Ground; Grim Warlock gives the first Spell of each Turn +1 Power.
+    power += astroSchoolPower(state, school);
+    if (astro(state, "grim_warlock") && astroOnce(state, `grim:${p.id}:${state.round}:${state.current}`)) power += 1;
+    // Orbs double the Power paid for their School; Tomes cast one Spell of theirs without paying.
+    if (school && p.cardFx?.doubleSchool?.includes(school)) power *= 2;
+    const free = !!school && !!p.cardFx?.freeSchool?.includes(school);
+    if (free) p.cardFx!.freeSchool = p.cardFx!.freeSchool!.filter((x) => x !== school);
+    else if (power < opt.power) throw new IllegalAction(`this effect needs ${opt.power} Power (p. 26)`);
+    if (ctx?.rules?.noSpells) throw new IllegalAction("no Hero can use Spells in this Combat (Recanter's Cloak)");
+    if (ctx?.rules?.noZeroPower && power === 0 && !free) throw new IllegalAction("no Spell with 0 Power in this Combat (Recanter's Cloak)");
     if (ctx && side) {
       const s = spellState(ctx, side, ph.type === "combat" ? ph.combat.round : 0);
-      if (s.cast >= s.limit) throw new IllegalAction("one Spell per Combat Round (p. 26)");
+      if (s.cast >= s.limit + (ctx.rules?.spellLimit?.[side] ?? 0)) throw new IllegalAction("one Spell per Combat Round (p. 26)");
       s.cast += 1;
       s.last = card;
+      s.lastEmpower = empower.map((e) => p.hand[e.handIndex]!);
+      if (ctx.rules?.drawOnSpell?.includes(side)) drawCards(state, p, 1); // Thunder Helmet
     }
+    castPower = free ? opt.power : power;
   } else if (empower.length > 0) {
     throw new IllegalAction("only Spells are empowered");
   }
 
   // The played cards leave the hand.
   const empowerCards = empower.map((e) => p.hand[e.handIndex]!);
+  const discarded = discards.map((i) => p.hand[i]!);
   for (const i of [...used].sort((x, y) => y - x)) p.hand.splice(i, 1);
-  for (const c of empowerCards) discardCard(p, c);
+  for (const [k, c] of empowerCards.entries()) {
+    // "Remove this card to gain +5 Power" (Orbs) when it pays for a Spell.
+    const fx = cardInfo(c).options[empower[k]!.option]?.effects ?? [];
+    if (fx.some((e) => e.kind === "card" && e.fx.k === "remove-self")) (p.removed ??= []).push(c);
+    else discardCard(p, c);
+  }
+  for (const c of discarded) discardCard(p, c);
   if (opt.timing.includes("permanent")) {
     if (p.permanent) discardCard(p, p.permanent);
     p.permanent = card;
+  } else if (info.kind === "spell" && astro(state, "crazy_wizard") && astroOnce(state, `crazy:${p.id}`)) {
+    p.hand.push(card); // Crazy Wizard: each player's first Spell goes back to the hand
   } else {
     discardCard(p, card);
   }
   p.expertUsed += experts;
   log(state, { type: "play-card", player: p.id, card, option: a.option, automated: !!opt.effects, empower: empowerCards });
 
-  for (const e of opt.effects ?? []) applyEffect(state, p, e, a, side, ctx, info.name, result);
+  const env: FxEnv = {
+    state,
+    p,
+    a,
+    card: info.name,
+    side,
+    ctx,
+    combat: ph.type === "combat" ? ph.combat : null,
+    out: result,
+    discarded,
+    helpers: {
+      drawCards,
+      queueSearch: (deck, n) => queueFirst(state, { kind: "search", player: p.id, deck, n, source: "card" }),
+      queueChoice: (options) => queueFirst(state, { kind: "choice", player: p.id, options, source: "card" }),
+      level: playerLevel(state, p.id),
+      isSea: (() => {
+        const hero = mainHero(state, p.id);
+        return !!hero && fieldAt(state, hero.pos)?.tile.group === "sea";
+      })(),
+    },
+  };
+  for (const e of opt.effects ?? []) {
+    if (e.kind === "card") resolveCardFx(env, e.fx);
+    else if (!env.stop) applyEffect(state, p, e, a, side, ctx, info.name, result, castPower);
+  }
+  // "Remove this card" and "put this card back into your hand".
+  const after = opt.effects ?? [];
+  if (!opt.timing.includes("permanent") && after.some((e) => e.kind === "card" && (e.fx.k === "remove-self" || e.fx.k === "return-self"))) {
+    const at = p.discard.lastIndexOf(card);
+    if (at >= 0) {
+      p.discard.splice(at, 1);
+      if (after.some((e) => e.kind === "card" && e.fx.k === "remove-self")) (p.removed ??= []).push(card);
+      else p.hand.push(card);
+    }
+  }
+  // Familiars and Neutral Pegasi: the caster discards cards from hand (the last ones, unit cards).
+  if (info.kind === "spell" && ph.type === "combat" && side) {
+    for (let n = spellDiscards(ph.combat, side); n > 0 && p.hand.length > 0; n--) discardCard(p, p.hand.pop()!);
+  }
   return result;
 }
 
@@ -345,6 +452,7 @@ function applyEffect(
   ctx: CombatContext | null,
   source: string,
   out: PlayResult,
+  castPower = 0,
 ) {
   const ph = state.phase;
   const combat = ph.type === "combat" ? ph.combat : null;
@@ -414,6 +522,99 @@ function applyEffect(
     case "spell-limit":
       if (ctx && side && combat) spellState(ctx, side, combat.round).limit += e.n;
       return;
+    case "cast":
+      castSpell(state, p, e.spell, e.tier, a, side, combat, out, castPower);
+      return;
+  }
+}
+
+function castSpell(
+  state: AdventureState,
+  p: Player,
+  id: string,
+  tier: number,
+  a: Extract<AdventureAction, { type: "play-card" }>,
+  side: Side | null,
+  combat: import("../combat/types.ts").CombatState | null,
+  out: PlayResult,
+  power: number,
+) {
+  const spell = getSpell(id);
+  const targeting = SPELL_TARGETING[id];
+  if (targeting) {
+    if (!combat || !side) throw new IllegalAction("this Spell is cast during Combat");
+    const targets = a.targets ?? (a.target ? [a.target] : []);
+    if (targeting.answer) {
+      // Protection from … Magic and Magic Mirror answer the enemy Spell that just resolved.
+      const last = combat.lastSpell;
+      if (!last || last.side === side) throw new IllegalAction("play this right after an enemy Spell");
+      if (id.startsWith("protection_from_") && tier === 0 && last.cast.level !== "basic") throw new IllegalAction("only a Basic Spell at this Power");
+      if (id === "magic_mirror") {
+        const mine = (last.cast.targets ?? []).map((uid) => last.before.units.find((u) => u.uid === uid)).find((u) => u?.side === side);
+        if (!mine) throw new IllegalAction("Magic Mirror answers a Spell on one of your units");
+        if (targets.length === 0 && !a.spaces) throw new IllegalAction("choose a new target for the Spell");
+        out.combat.push({ type: "undo-spell", side, by: id, recast: { targets, spaces: a.spaces } });
+        return;
+      }
+      out.combat.push({ type: "undo-spell", side, by: id });
+      return;
+    }
+    const school = spell.school ?? a.school ?? null;
+    out.combat.push({
+      type: "spell",
+      side,
+      cast: { spell: id, tier, school, level: spell.level, targets, spaces: a.spaces, stat: a.stat, power },
+      source: spell.name,
+    });
+    if (id === "slayer") drawCards(state, p, 1); // "After resolving this attack, draw 1 card."
+    return;
+  }
+  // Map Spells.
+  if (state.phase.type !== "turn") throw new IllegalAction("Map Spells are cast on your Turn (p. 22)");
+  const hero = mainHero(state, p.id);
+  if (!hero) throw new IllegalAction("no Main Hero to cast this Spell");
+  const bonus = [0, 1, 2][tier] ?? 0;
+  switch (id) {
+    case "view_air":
+      gain(state, p.id, [{ gold: 3 }, { buildingMaterials: 2 }, { valuables: 1 }][tier] ?? { gold: 3 });
+      return;
+    case "fly":
+      hero.flying = true;
+      if (bonus) gainMp(state, hero, bonus);
+      return;
+    case "water_walk":
+      if (bonus) gainMp(state, hero, bonus);
+      return;
+    case "dimension_door": {
+      const to = a.hex;
+      if (!to) throw new IllegalAction("choose a Field");
+      const info = fieldAt(state, to);
+      if (!info || !info.tile.faceUp || hexDistance(hero.pos, to) > tier + 1 || hexDistance(hero.pos, to) === 0) throw new IllegalAction(`choose a Field up to ${tier + 1} away`);
+      if (categoryOf(info.field.location) === "blocked") throw new IllegalAction("the Hero cannot end the move on a blocked Field");
+      if (state.heroes.some((h) => h !== hero && h.owner === p.id && sameHex(h.pos, to))) throw new IllegalAction("another of your Heroes stands there");
+      out.map.move = { heroId: hero.id, to };
+      return;
+    }
+    case "town_portal": {
+      const to = a.hex;
+      const loc = to ? fieldAt(state, to)?.field.location : undefined;
+      if (!to || !(loc === "town" || loc === "settlement" || loc === "random_town") || state.marks[`${to.q},${to.r}`]?.flag !== p.id) {
+        throw new IllegalAction("choose a Town or Settlement you control");
+      }
+      if (state.heroes.some((h) => h !== hero && sameHex(h.pos, to))) throw new IllegalAction("a Hero stands there");
+      out.map.move = { heroId: hero.id, to };
+      if (bonus) gainMp(state, hero, bonus);
+      return;
+    }
+    case "view_earth": {
+      const to = a.hex;
+      const info = to ? fieldAt(state, to) : undefined;
+      const flag = to ? state.marks[`${to.q},${to.r}`]?.flag : undefined;
+      if (!to || info?.field.location !== "mine" || !flag || flag === p.id) throw new IllegalAction("choose an enemy Mine");
+      if (hexDistance(hero.pos, to) > tier + 1) throw new IllegalAction(`choose a Mine up to ${tier + 1} Fields away`);
+      out.map.mine = to;
+      return;
+    }
   }
 }
 
