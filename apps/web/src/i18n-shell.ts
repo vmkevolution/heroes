@@ -74,6 +74,7 @@ export const shellFr = {
   terrain: "Terrain",
   journal: "Journal",
   decision: "Décision en attente",
+  minimap: "Mini-carte : clique pour y aller",
 };
 
 export const shellEn: typeof shellFr = {
@@ -150,4 +151,5 @@ export const shellEn: typeof shellFr = {
   terrain: "Terrain",
   journal: "Log",
   decision: "Decision pending",
+  minimap: "Minimap: click to go there",
 };

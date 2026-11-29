@@ -41,6 +41,7 @@ import { CombatView } from "./CombatScreen.tsx";
 import { CardText, describeOp, HandPanel, ManualPanel, RefreshBox, SearchBox, TownPanel, TradePanel } from "./CardsPanels.tsx";
 import { cardInfo, cardSide } from "@heroes/engine";
 import { getHero as heroCard, getTile, getTown } from "@heroes/data";
+import { Minimap } from "./shell/Minimap.tsx";
 import { WorldMap3D, type FieldHighlight, type MapPick } from "./shell/WorldMap3D.tsx";
 import { TownScreen } from "./TownScreen.tsx";
 
@@ -80,6 +81,11 @@ export function AdventureScreen({
   const [legend, setLegend] = useState(false);
   const [hideHand, setHideHand] = useState(false);
   const [focusKey, setFocusKey] = useState(0);
+  const [focusHex, setFocusHex] = useState<Hex | null>(null);
+  const recenter = (h: Hex | null = null) => {
+    setFocusHex(h);
+    setFocusKey((k) => k + 1);
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
@@ -149,6 +155,13 @@ export function AdventureScreen({
     const clickedHero = state.heroes.find((h) => sameHex(h.pos, hex) && h.owner === me.id);
     if (clickedHero) setSelected(clickedHero.id);
   };
+
+  // The camera follows the active hero when it moves.
+  const heroPosKey = hero ? `${hero.id}:${hexKey(hero.pos)}` : "";
+  useEffect(() => {
+    setFocusHex(null);
+    setFocusKey((k) => k + 1);
+  }, [heroPosKey]);
 
   if (ph.type === "combat") {
     return <CombatPanel state={state} act={act} error={error} playerName={playerName} local={local} session={session} />;
@@ -225,8 +238,8 @@ export function AdventureScreen({
   const nextPlayer = state.players.slice(nextIdx + 1).find((p) => !p.eliminated);
   const todos: { label: string; go: () => void }[] = [];
   if (myTurnHere && hero) {
-    if (moves.length) todos.push({ label: s.todoMove(moves.length), go: () => setFocusKey((k) => k + 1) });
-    if (discoverable.length) todos.push({ label: s.todoDiscover(discoverable.length), go: () => setFocusKey((k) => k + 1) });
+    if (moves.length) todos.push({ label: s.todoMove(moves.length), go: () => recenter() });
+    if (discoverable.length) todos.push({ label: s.todoDiscover(discoverable.length), go: () => recenter() });
     if (canRevisit(state, hero.id)) todos.push({ label: s.todoRevisit, go: () => act({ type: "revisit", heroId: hero.id }) });
     if (!me.town.used.build && buildable(me).length) todos.push({ label: s.todoBuild, go: () => setTab("town") });
     if (!me.town.used.population) todos.push({ label: s.todoRecruit, go: () => setTab("town") });
@@ -321,7 +334,7 @@ export function AdventureScreen({
                 pending={pending ? { kind: pending.kind, center: pending.center, tileId: pending.tileId, rotation: pending.rotation } : null}
                 selectedHex={menu?.hex ?? null}
                 selectedHeroId={hero?.id ?? null}
-                focus={shownHero?.pos ?? { q: 0, r: 0 }}
+                focus={focusHex ?? shownHero?.pos ?? { q: 0, r: 0 }}
                 focusKey={focusKey}
                 onPick={pickField}
                 onHover={setHover}
@@ -392,7 +405,7 @@ export function AdventureScreen({
                 <button className="btn" onClick={() => setLegend(!legend)}>
                   {s.legend} <span className="kbd">L</span>
                 </button>
-                <button className="btn" onClick={() => setFocusKey((k) => k + 1)}>
+                <button className="btn" onClick={() => recenter()}>
                   {s.recenter}
                 </button>
                 {myTurnHere &&
@@ -420,6 +433,9 @@ export function AdventureScreen({
               )}
             </main>
             <aside className="shell-rail">
+              <div className="panel minimap-panel">
+                <Minimap state={state} playerColor={playerColor} onGo={(h) => recenter(h)} label={s.minimap} />
+              </div>
               {session}
               {error && <p className="error">{error}</p>}
               {myTurnHere && (

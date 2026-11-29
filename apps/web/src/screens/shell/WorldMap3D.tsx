@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
-import { Billboard, OrbitControls, useTexture } from "@react-three/drei";
+import { Billboard, Html, OrbitControls, useTexture } from "@react-three/drei";
 import * as THREE from "three";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { getHero as heroCard } from "@heroes/data";
@@ -149,6 +149,11 @@ function HeroStandee({ heroId, pos, color, main, selected }: { heroId: string; p
           <meshBasicMaterial color="#ffd27a" />
         </mesh>
       )}
+      <Html position={[0, 0.02, 0.34 * scale]} center zIndexRange={[5, 0]} style={{ pointerEvents: "none" }}>
+        <div className="standee-name" style={{ background: color }}>
+          {card.name}
+        </div>
+      </Html>
       <Billboard position={[0, 0.07 + h / 2 + 0.04, 0]} lockX lockZ>
         <mesh position={[0, 0, -0.005]}>
           <planeGeometry args={[w + 0.07, h + 0.07]} />
