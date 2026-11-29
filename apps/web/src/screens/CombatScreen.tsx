@@ -393,6 +393,8 @@ function describe(
       return t.ev.retreat;
     case "wall-destroyed":
       return t.ev.wall(n(e.uid), e.kind === "gate");
+    case "ability":
+      return t.ev.ability(n(e.uid), e.ability, e.targetUid ? n(e.targetUid) : null, e.amount ?? null);
     case "over":
       return t.ev.over;
     case "end-activation":

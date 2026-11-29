@@ -33,6 +33,13 @@ export interface CombatUnit {
   paralyzed: boolean;
   /** Changes from cards that last until the end of the Combat (e.g. Haste, p. 26). */
   buffs?: Partial<Record<BuffStat, number>>;
+  /** Tokens that last a few Combat Rounds (Weakness, Ogres' Attack token): applied through `until` (a round number). */
+  timed?: { stat: BuffStat; amount: number; until: number }[];
+  /** Faction cubes from Haspids, Wyverns or Manticores: each activation removes one for 1 damage. */
+  poison?: number;
+  /** Once-per-Combat abilities already used, and whether the unit was flipped from Pack to Few. */
+  used?: string[];
+  flipped?: boolean;
 }
 
 export type BuffStat = "attack" | "defense" | "hp" | "initiative";
@@ -73,11 +80,14 @@ export interface PendingAttack {
   penalty: boolean;
   attackBonus: number;
   defenseBonus: number;
+  /** Follow-up attacks of an ability (second line of a Dragon, Liches, Hydras…): fixed Attack value, no further follow-ups. */
+  fixedAttack?: number;
+  followUp?: boolean;
 }
 
 export type Phase =
   /** Waiting for the active unit's controller. `moved`/`attacked` record what it already did. */
-  | { type: "activation"; uid: string; moved: boolean; attacked: boolean }
+  | { type: "activation"; uid: string; moved: boolean; attacked: boolean; from?: Pos; bound?: boolean; bonus?: number }
   /** Both players may play cards before an attack is rolled (p. 43). */
   | { type: "reaction"; attack: PendingAttack; passed: Record<Side, boolean>; then: ActivationResume }
   /** Neutral Combat time limit (p. 43): the attacking player retreats or pays 1 MP to continue. */
@@ -85,7 +95,18 @@ export type Phase =
   | { type: "over"; winner: Side | null; reason: "eliminated" | "retreat" };
 
 /** What happens once a pending attack is resolved. */
-export type ActivationResume = { uid: string; moved: boolean; afterAttack: "end" | "may-move" };
+export type ActivationResume = {
+  uid: string;
+  moved: boolean;
+  afterAttack: "end" | "may-move";
+  /** Attacks an ability adds after this one and its Retaliation. */
+  follow?: { attackerUid: string; targetUid: string; fixedAttack?: number }[];
+  /** Harpies go back to this space after attacking. */
+  returnTo?: Pos;
+  /** Carried from the activation: Enchanters' +1 Attack, Dendroids' hold. */
+  bonus?: number;
+  bound?: boolean;
+};
 
 export interface CombatOptions {
   /** Neutral Combat: one-round time limit with retreat; neutral units cannot Defend. */
@@ -132,6 +153,8 @@ export type CombatEvent =
   | { type: "effect"; side: Side; effect: CardEffect; source: string }
   | { type: "retreat" }
   | { type: "wall-destroyed"; uid: string; col: number; kind: "wall" | "gate" }
+  /** A unit ability resolved by the engine (see combat/abilities.ts). */
+  | { type: "ability"; uid: string; ability: string; targetUid?: string; amount?: number }
   | { type: "over"; winner: Side | null };
 
 export type CombatAction =

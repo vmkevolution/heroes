@@ -6,9 +6,11 @@
  */
 import { getVariant } from "@heroes/data";
 import { rollAttackDie, type RngState } from "../rng.ts";
-import { defenseBonusFromAttackRoll, hasUnlimitedRetaliation } from "./abilities.ts";
+import { abilityOf, defenseBonusFromAttackRoll, hasUnlimitedRetaliation } from "./abilities.ts";
 import {
   backlineRow,
+  distance,
+  neighbors,
   flyingReach,
   groundReach,
   homeRows,
@@ -20,6 +22,8 @@ import {
 } from "./board.ts";
 import {
   ARROW_TOWER,
+  COLS,
+  ROWS,
   other,
   TOWER_POS,
   WALL_ROW,
@@ -42,9 +46,10 @@ const MAX_UNITS = 5;
 /** Ground and Flying units move up to 3 spaces, Ranged units 1 (p. 38). */
 const MOVE_RANGE = { ground: 3, flying: 3, ranged: 1 } as const;
 
-export function statsOf(u: Pick<CombatUnit, "unitId" | "variant"> & Pick<Partial<CombatUnit>, "buffs">): UnitStats {
+export function statsOf(u: Pick<CombatUnit, "unitId" | "variant"> & Pick<Partial<CombatUnit>, "buffs" | "timed">): UnitStats {
   const v = getVariant(u.unitId, u.variant);
-  const b = u.buffs ?? {};
+  const b: Partial<Record<string, number>> = { ...u.buffs };
+  for (const t of u.timed ?? []) b[t.stat] = (b[t.stat] ?? 0) + t.amount;
   return {
     type: v.type,
     attack: Math.max(0, v.attack + (b.attack ?? 0)),
@@ -124,7 +129,9 @@ export function legalWallTargets(state: CombatState, uid: string): number[] {
   const u = getUnitByUid(state, uid);
   if (isTower(u)) return [];
   if (statsOf(u).type === "ranged" && ph.moved) return [];
-  return state.walls.filter((w) => !w.destroyed && isAdjacent(u.pos, { col: w.col, row: WALL_ROW })).map((w) => w.col);
+  // Cyclopes destroy Walls from anywhere (unit card).
+  const reach = abilityOf(u).wallBreaker ? () => true : (col: number) => isAdjacent(u.pos, { col, row: WALL_ROW });
+  return state.walls.filter((w) => !w.destroyed && reach(w.col)).map((w) => w.col);
 }
 
 /** A defending unit on its own side behind a standing Wall or Gate takes 1 less damage from attacks made from the other side (p. 47). */
@@ -148,7 +155,8 @@ export function legalMoves(state: CombatState, uid: string): Pos[] {
   const u = getUnitByUid(state, uid);
   const { type } = statsOf(u);
   if (type !== "ranged" && ph.attacked) return [];
-  if (isTower(u)) return [];
+  if (isTower(u) || ph.bound) return [];
+  if (abilityOf(u).teleport) return flyingReach(state, u.pos, COLS + ROWS, u.side); // Arch Devils: any empty space
   const range = MOVE_RANGE[type];
   return type === "flying" ? flyingReach(state, u.pos, range, u.side) : groundReach(state, u.pos, range, u.side);
 }
@@ -180,6 +188,9 @@ export function hasRangedPenalty(state: CombatState, attacker: CombatUnit, targe
   if (statsOf(attacker).type !== "ranged") return false;
   // The Arrow Tower is not affected by anything related to positioning, either way (p. 46).
   if (isTower(attacker) || isTower(target)) return false;
+  const free = abilityOf(attacker).noPenalty;
+  if (free === "all") return false;
+  if (free === "adjacent" && isAdjacent(attacker.pos, target.pos)) return false;
   if (isAdjacent(attacker.pos, target.pos)) return true;
   return attacker.pos.row === backlineRow(attacker.side) && target.pos.row === backlineRow(target.side);
 }
@@ -230,6 +241,9 @@ export function applyCombatAction(prev: CombatState, action: CombatAction): Comb
         uid: u.uid,
         moved: act.moved,
         afterAttack: ranged && !act.moved && !isTower(u) ? "may-move" : "end",
+        returnTo: abilityOf(u).returnAfterAttack && act.from && !samePos(act.from, u.pos) ? act.from : undefined,
+        bonus: act.bonus,
+        bound: act.bound,
       });
       return state;
     }
@@ -370,6 +384,8 @@ function startRound(state: CombatState) {
   for (const u of state.units) {
     u.activated = false;
     u.retaliated = false;
+    // Tokens "for 2 Combat Rounds" end with the round they were placed in plus one.
+    if (u.timed) u.timed = u.timed.filter((t) => t.until >= state.round);
   }
   log(state, { type: "round-start", round: state.round });
   advance(state);
@@ -395,13 +411,51 @@ function advance(state: CombatState) {
   unit.activated = true;
   unit.defending = false; // a Defense Token is discarded at the start of the unit's activation
   log(state, { type: "activate", uid: unit.uid });
+  // Faction cubes of Haspids, Wyverns and Manticores: 1 damage as the unit activates.
+  if (unit.poison) {
+    unit.poison -= 1;
+    log(state, { type: "ability", uid: unit.uid, ability: "poison", amount: 1 });
+    const alive = applyDamage(state, unit, 1);
+    if (checkOver(state)) return;
+    if (!alive) {
+      advance(state);
+      return;
+    }
+  }
   if (unit.paralyzed) {
     unit.paralyzed = false;
     log(state, { type: "skip-paralyzed", uid: unit.uid });
     advance(state);
     return;
   }
-  state.phase = { type: "activation", uid: unit.uid, moved: false, attacked: false };
+  const ab = abilityOf(unit);
+  if (ab.regenOnActivation && unit.damage > 0) {
+    const healed = Math.min(unit.damage, ab.regenOnActivation);
+    unit.damage -= healed;
+    log(state, { type: "ability", uid: unit.uid, ability: "regenerate", amount: healed });
+  }
+  let bonus = 0;
+  if (ab.enchant) {
+    // Heal the most damaged friendly unit by up to 2, otherwise +1 Attack this activation.
+    const hurt = state.units.filter((u) => u.side === unit.side && u.damage > 0).sort((a, b) => b.damage - a.damage)[0];
+    if (hurt) {
+      const healed = Math.min(2, hurt.damage);
+      hurt.damage -= healed;
+      log(state, { type: "ability", uid: unit.uid, ability: "enchant", targetUid: hurt.uid, amount: healed });
+    } else bonus = 1;
+  }
+  if (ab.activationDamage) {
+    const foes = state.units.filter((u) => u.side !== unit.side && !isTower(u));
+    const victim = [...foes].sort((a, b) => statsOf(a).hp - a.damage - (statsOf(b).hp - b.damage))[0];
+    if (victim) {
+      log(state, { type: "ability", uid: unit.uid, ability: "spell-damage", targetUid: victim.uid, amount: ab.activationDamage });
+      applyDamage(state, victim, ab.activationDamage);
+      if (checkOver(state)) return;
+    }
+  }
+  // Dendroids: an enemy unit starting its activation next to them cannot move.
+  const bound = state.units.some((d) => d.side !== unit.side && abilityOf(d).bind && isAdjacent(d.pos, unit.pos));
+  state.phase = { type: "activation", uid: unit.uid, moved: false, attacked: false, from: { ...unit.pos }, bound, bonus };
 }
 
 function endActivation(state: CombatState, uid: string) {
@@ -409,7 +463,7 @@ function endActivation(state: CombatState, uid: string) {
   if (!checkOver(state)) advance(state);
 }
 
-function startAttack(state: CombatState, attackerUid: string, targetUid: string, retaliation: boolean, then: ActivationResume) {
+function startAttack(state: CombatState, attackerUid: string, targetUid: string, retaliation: boolean, then: ActivationResume, extra: Partial<PendingAttack> = {}) {
   const attacker = getUnitByUid(state, attackerUid);
   const target = getUnitByUid(state, targetUid);
   const attack: PendingAttack = {
@@ -419,6 +473,7 @@ function startAttack(state: CombatState, attackerUid: string, targetUid: string,
     penalty: hasRangedPenalty(state, attacker, target),
     attackBonus: 0,
     defenseBonus: 0,
+    ...extra,
   };
   if (!state.options.reactions) {
     resolveAttack(state, attack, then);
@@ -434,19 +489,70 @@ function startAttack(state: CombatState, attackerUid: string, targetUid: string,
   };
 }
 
+/** The Attack die of an attack, with the abilities of both units (unit cards; penalty p. 38). */
+function attackDie(state: CombatState, attacker: CombatUnit, target: CombatUnit, pending: PendingAttack, then: ActivationResume): { rolls: number[]; die: number } {
+  const ab = abilityOf(attacker);
+  const forced = abilityOf(target).forceAttackerDie;
+  if (forced !== undefined) return { rolls: [forced], die: forced };
+  if (ab.ignoreOwnDie) return { rolls: [0], die: 0 };
+  const one = () => {
+    let r = roll(state);
+    if (ab.reroll?.includes(r)) r = roll(state);
+    else if (ab.rerollIfMoved && then.moved && r === -1 && then.uid === attacker.uid) r = roll(state);
+    return r;
+  };
+  // A unit retaliating against Dread Knights (Few) rolls 2 dice and keeps the lower one.
+  const low2 = pending.penalty || (pending.retaliation && !!abilityOf(target).retaliatorLow2);
+  const high2 = ab.dice === "high2";
+  let rolls: number[];
+  let die: number;
+  if (ab.dice === "both2") {
+    rolls = [one(), one()];
+    die = rolls[0]! + rolls[1]!;
+  } else if (low2 && !high2) {
+    rolls = [one(), one()];
+    die = Math.min(...rolls);
+  } else if (high2 && !low2) {
+    rolls = [one(), one()];
+    die = Math.max(...rolls);
+  } else {
+    rolls = [one()];
+    die = rolls[0]!;
+  }
+  return { rolls, die: die + (ab.dieBonus ?? 0) };
+}
+
 function resolveAttack(state: CombatState, pending: PendingAttack, then: ActivationResume) {
   const attacker = getUnitByUid(state, pending.attackerUid);
   const target = getUnitByUid(state, pending.targetUid);
+  const ab = abilityOf(attacker);
+  const tab = abilityOf(target);
   const a = statsOf(attacker);
   const d = statsOf(target);
 
-  const rolls = pending.penalty ? [roll(state), roll(state)] : [roll(state)];
-  const dieResult = Math.min(...rolls);
-  const defenseRoll = target.defending ? roll(state) : null;
-  const attackValue = a.attack + dieResult + pending.attackBonus;
+  const { rolls, die: dieResult } = attackDie(state, attacker, target, pending, then);
+  const guarded = target.defending || state.units.some((u) => u !== target && u.side === target.side && abilityOf(u).guardAura && isAdjacent(u.pos, target.pos));
+  const defenseRoll = guarded ? roll(state) : null;
+  let attackValue =
+    (pending.fixedAttack ?? a.attack) +
+    dieResult +
+    pending.attackBonus +
+    (then.uid === attacker.uid && !pending.retaliation ? then.bonus ?? 0 : 0) +
+    (ab.bonusVs && target.unitId === ab.bonusVs.unitId ? ab.bonusVs.n : 0) +
+    (ab.extraOnFaces?.faces.includes(dieResult) ? ab.extraOnFaces.n : 0) +
+    (ab.flippedBonus && attacker.flipped ? ab.flippedBonus : 0);
+  if (pending.retaliation && tab.retaliationMinus) attackValue -= tab.retaliationMinus;
+  let cardDefense = ab.ignoreDefense ? 0 : d.defense;
+  cardDefense -= ab.defenseCut ?? 0;
+  if (ab.defenseCutOnFaces?.faces.includes(dieResult)) cardDefense -= ab.defenseCutOnFaces.n;
   const defenseValue =
-    d.defense + pending.defenseBonus + (defenseRoll === 1 ? 1 : 0) + defenseBonusFromAttackRoll(target, dieResult);
-  const damage = Math.max(0, attackValue - defenseValue - (wallProtects(state, attacker, target) ? 1 : 0));
+    Math.max(0, cardDefense) +
+    pending.defenseBonus +
+    (defenseRoll === 1 ? 1 : 0) +
+    defenseBonusFromAttackRoll(target, dieResult) +
+    (pending.retaliation ? tab.defenseVsRetaliation ?? 0 : 0);
+  let damage = Math.max(0, attackValue - defenseValue - (wallProtects(state, attacker, target) ? 1 : 0));
+  if (tab.maxDamage !== undefined) damage = Math.min(damage, tab.maxDamage);
   log(state, {
     type: "attack",
     attackerUid: attacker.uid,
@@ -460,12 +566,120 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
     damage,
   });
   target.paralyzed = false; // attacked units lose Paralysis even at 0 damage
-  const survived = applyDamage(state, target, damage);
+  if (ab.dispel && target.buffs) {
+    // Dragon Flies remove the lasting boosts on the target.
+    for (const k of Object.keys(target.buffs) as (keyof typeof target.buffs)[]) if ((target.buffs[k] ?? 0) > 0) delete target.buffs[k];
+    log(state, { type: "ability", uid: attacker.uid, ability: "dispel", targetUid: target.uid });
+  }
+  const wasAdjacent = isAdjacent(attacker.pos, target.pos);
+  let survived = applyDamage(state, target, damage);
   if (checkOver(state)) return;
+  const primary = !pending.retaliation && !pending.followUp;
+
+  // Effects right after the attack, before any Retaliation.
+  if (survived && ab.beforeRetaliationDamage) {
+    const r = roll(state);
+    if (ab.beforeRetaliationDamage.faces.includes(r)) {
+      log(state, { type: "ability", uid: attacker.uid, ability: "lightning", targetUid: target.uid, amount: ab.beforeRetaliationDamage.n });
+      survived = applyDamage(state, target, ab.beforeRetaliationDamage.n);
+      if (checkOver(state)) return;
+    }
+  }
+  if (survived && ab.paralyzeOnFaces?.includes(dieResult)) paralyze(state, attacker, target);
+  if (survived && ab.afterRoll) {
+    const r = roll(state);
+    if (ab.afterRoll.faces.includes(r)) {
+      if (ab.afterRoll.effect === "paralyze") paralyze(state, attacker, target);
+      else if (ab.afterRoll.effect === "push") push(state, attacker, target);
+      else {
+        log(state, { type: "ability", uid: attacker.uid, ability: "extra-damage", targetUid: target.uid, amount: 1 });
+        survived = applyDamage(state, target, 1);
+        if (checkOver(state)) return;
+      }
+    }
+  }
+  if (survived && ab.petrify !== undefined) {
+    const r = [roll(state), roll(state)];
+    if (r.every((x) => x === ab.petrify)) {
+      log(state, { type: "ability", uid: attacker.uid, ability: "petrify", targetUid: target.uid });
+      survived = applyDamage(state, target, statsOf(target).hp * 2 + 10, true);
+      if (checkOver(state)) return;
+    }
+  }
+  if (survived && ab.poison) {
+    target.poison = (target.poison ?? 0) + ab.poison;
+    log(state, { type: "ability", uid: attacker.uid, ability: "poison", targetUid: target.uid, amount: ab.poison });
+  }
+  if (survived && ab.weakness) {
+    (target.timed ??= []).push({ stat: "attack", amount: -ab.weakness, until: state.round + 1 });
+    log(state, { type: "ability", uid: attacker.uid, ability: "weakness", targetUid: target.uid, amount: ab.weakness });
+  }
+  if (pending.retaliation && survived && ab.retaliationParalyze) paralyze(state, attacker, target);
+  if (pending.retaliation && survived && ab.retaliationParalyzeOnFace !== undefined && roll(state) === ab.retaliationParalyzeOnFace) {
+    paralyze(state, attacker, target);
+  }
+  if (ab.healAfterAttack && attacker.damage > 0) {
+    const healed = Math.min(attacker.damage, ab.healAfterAttack);
+    attacker.damage -= healed;
+    log(state, { type: "ability", uid: attacker.uid, ability: "drain", amount: healed });
+  }
+  if (primary && ab.splashSelf) {
+    const other = state.units.find((u) => u.side !== attacker.side && u !== target && !isTower(u) && isAdjacent(u.pos, attacker.pos));
+    if (other) {
+      log(state, { type: "ability", uid: attacker.uid, ability: "splash", targetUid: other.uid, amount: ab.splashSelf });
+      applyDamage(state, other, ab.splashSelf);
+      if (checkOver(state)) return;
+    }
+  }
+  if (primary && ab.splashTarget && !wasAdjacent) {
+    const other = state.units.find((u) => u.side === target.side && u !== target && !isTower(u) && isAdjacent(u.pos, target.pos));
+    if (other) {
+      log(state, { type: "ability", uid: attacker.uid, ability: "splash", targetUid: other.uid, amount: ab.splashTarget });
+      applyDamage(state, other, ab.splashTarget);
+      if (checkOver(state)) return;
+    }
+  }
+
+  // Follow-up attacks granted by the attacker's card, resolved after any Retaliation.
+  if (primary) {
+    const follow = [...(then.follow ?? [])];
+    const enemiesNextTo = (p: Pos, except: CombatUnit[]) =>
+      state.units.filter((u) => u.side !== attacker.side && !except.includes(u) && !isTower(u) && isAdjacent(u.pos, p));
+    if (survived && ab.attackAgain) {
+      const again =
+        ab.attackAgain === "always" ||
+        (!wasAdjacent && (ab.attackAgain === "non-adjacent" || dieResult <= 0));
+      if (again) follow.push({ attackerUid: attacker.uid, targetUid: target.uid });
+    }
+    if (ab.lineAttack) {
+      const next = { col: target.pos.col + Math.sign(target.pos.col - attacker.pos.col), row: target.pos.row + Math.sign(target.pos.row - attacker.pos.row) };
+      const behind = wasAdjacent ? state.units.find((u) => u.side !== attacker.side && samePos(u.pos, next)) : undefined;
+      if (behind) follow.push({ attackerUid: attacker.uid, targetUid: behind.uid, fixedAttack: ab.lineAttack });
+    }
+    if (ab.chain) {
+      const next = enemiesNextTo(target.pos, [target])[0];
+      if (next) follow.push({ attackerUid: attacker.uid, targetUid: next.uid, fixedAttack: ab.chain });
+    }
+    if (ab.multi === "two-adjacent-enemies") {
+      const next = enemiesNextTo(attacker.pos, [target])[0];
+      if (next) follow.push({ attackerUid: attacker.uid, targetUid: next.uid });
+    } else if (ab.multi) {
+      const all = state.units.filter(
+        (u) => u !== attacker && u !== target && !isTower(u) && isAdjacent(u.pos, attacker.pos) && (ab.multi === "all-adjacent" || u.side !== attacker.side),
+      );
+      for (const u of all) follow.push({ attackerUid: attacker.uid, targetUid: u.uid });
+    }
+    if (!survived && ab.afterKillAttack) {
+      const next = enemiesNextTo(attacker.pos, [target])[0];
+      if (next) follow.push({ attackerUid: attacker.uid, targetUid: next.uid });
+    }
+    then = { ...then, follow };
+  }
 
   const canRetaliate =
     !pending.retaliation &&
     survived &&
+    !ab.noRetaliation &&
     isAdjacent(attacker.pos, target.pos) &&
     (!target.retaliated || hasUnlimitedRetaliation(target));
   if (canRetaliate) {
@@ -473,17 +687,56 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
     startAttack(state, target.uid, attacker.uid, true, then);
     return;
   }
+  continueActivation(state, then);
+}
 
+/** After an attack and its Retaliation: follow-up attacks, Harpies flying back, then the rest of the activation. */
+function continueActivation(state: CombatState, then: ActivationResume) {
+  const follow = [...(then.follow ?? [])];
+  while (follow.length > 0) {
+    const f = follow.shift()!;
+    const a = state.units.find((u) => u.uid === f.attackerUid);
+    const t = state.units.find((u) => u.uid === f.targetUid);
+    if (!a || !t) continue;
+    log(state, { type: "ability", uid: a.uid, ability: "follow-up", targetUid: t.uid });
+    startAttack(state, a.uid, t.uid, false, { ...then, follow }, { followUp: true, fixedAttack: f.fixedAttack });
+    return;
+  }
   const active = state.units.find((u) => u.uid === then.uid);
+  if (active && then.returnTo && !isBlocked(state, then.returnTo, active.side)) {
+    log(state, { type: "move", uid: active.uid, from: active.pos, to: then.returnTo });
+    active.pos = { ...then.returnTo };
+  }
   if (!active || then.afterAttack === "end") {
     endActivation(state, then.uid);
   } else {
-    state.phase = { type: "activation", uid: then.uid, moved: then.moved, attacked: true };
+    state.phase = { type: "activation", uid: then.uid, moved: then.moved, attacked: true, bound: then.bound, bonus: then.bonus };
   }
 }
 
-/** Applies damage with Pack → Few flipping (p. 37). Returns true if the unit is still on the board. */
-function applyDamage(state: CombatState, unit: CombatUnit, amount: number): boolean {
+/** Paralysis from a unit ability (p. 42), unless the target ignores it. */
+function paralyze(state: CombatState, source: CombatUnit, target: CombatUnit) {
+  if (abilityOf(target).ignoreParalysis || !state.units.includes(target)) return;
+  target.paralyzed = true;
+  log(state, { type: "ability", uid: source.uid, ability: "paralyze", targetUid: target.uid });
+}
+
+/** Ghost Dragons: the target moves away 1 space, if it can. */
+function push(state: CombatState, source: CombatUnit, target: CombatUnit) {
+  const away = neighbors(target.pos)
+    .filter((p) => !isBlocked(state, p, target.side))
+    .sort((p, q) => distance(q, source.pos) - distance(p, source.pos))[0];
+  if (!away || distance(away, source.pos) <= distance(target.pos, source.pos)) return;
+  log(state, { type: "move", uid: target.uid, from: target.pos, to: away });
+  target.pos = away;
+  log(state, { type: "ability", uid: source.uid, ability: "push", targetUid: target.uid });
+}
+
+/**
+ * Applies damage with Pack → Few flipping (p. 37). Returns true if the unit is still on the board.
+ * `lethal` skips "once per Combat, set it to 1 instead" (Gorgons turn the unit to stone).
+ */
+function applyDamage(state: CombatState, unit: CombatUnit, amount: number, lethal = false): boolean {
   if (amount <= 0) {
     log(state, { type: "damage", uid: unit.uid, amount: 0, flipped: false, defeated: false });
     return true;
@@ -492,13 +745,21 @@ function applyDamage(state: CombatState, unit: CombatUnit, amount: number): bool
   let total = unit.damage + amount;
   let flipped = false;
   let hp = statsOf(unit).hp;
-  if (total >= hp && unit.variant === "pack") {
+  if (total >= hp && unit.variant === "pack" && !lethal) {
     total -= hp;
     unit.variant = "few";
+    unit.flipped = true;
     flipped = true;
     hp = statsOf(unit).hp;
   }
-  const defeated = total >= hp;
+  let defeated = total >= hp;
+  if (defeated && !lethal && abilityOf(unit).surviveOnce && !unit.used?.includes("survive")) {
+    // Phoenixes, Crypt Skeletons: once per Combat, back to 1 HP.
+    (unit.used ??= []).push("survive");
+    total = hp - 1;
+    defeated = false;
+    log(state, { type: "ability", uid: unit.uid, ability: "survive" });
+  }
   log(state, { type: "damage", uid: unit.uid, amount, flipped, defeated });
   if (defeated) {
     state.units = state.units.filter((u) => u.uid !== unit.uid);
