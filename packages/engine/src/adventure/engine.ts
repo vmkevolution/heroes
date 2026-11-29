@@ -264,7 +264,7 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       hero.pos = { ...action.to };
       log(state, { type: "move", heroId: hero.id, to: hero.pos });
       // Moving through an allied Hero does not visit their Field (p. 17); a flying Hero only passes over blocked Fields.
-      if (!sharesField(state, hero) && categoryOf(fieldAt(state, hero.pos)!.field.location) !== "blocked") enterField(state, hero);
+      if (!sharesField(state, hero) && categoryOf(fieldAt(state, hero.pos)!.field.location) !== "blocked" && !passesThrough(state, hero)) enterField(state, hero);
       return state;
     }
     case "ai-move": {
@@ -425,6 +425,7 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
     }
     case "surrender": {
       if (ph.type !== "combat" || ph.context.foe.kind === "neutral") throw new IllegalAction("nobody to surrender to");
+      if (ph.context.rules?.shackled?.includes(action.side)) throw new IllegalAction("Shackles of War: you can neither Retreat nor Surrender");
       if ((["attacker", "defender"] as const).some((s) => isAiHero(state, sidePlayer(state, ph.context, s)))) {
         throw new IllegalAction("AI Heroes cannot surrender and you cannot surrender to them (p. 49)");
       }
@@ -467,6 +468,16 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       return state;
     case "play-card": {
       const result = playCard(state, action);
+      if (result.map.skipCombat && state.phase.type === "combat-setup" && state.phase.context.foe.kind === "neutral") {
+        // Diplomacy: no Combat, the Field is visited, and the Hero gains no Experience.
+        const foe = state.phase.context.foe;
+        const hero = getHero(state, state.phase.context.attackerHero);
+        discardNeutrals(state, foe);
+        editMarks(state, foe.hex).cleared = true;
+        log(state, { type: "quick-combat", heroId: hero.id, hex: foe.hex });
+        state.phase = { type: "turn" };
+        visit(state, hero);
+      }
       if (result.map.move) {
         // Dimension Door, Town Portal: the Hero lands on the Field and resolves it normally.
         const hero = getHero(state, result.map.move.heroId);
@@ -675,6 +686,11 @@ function resolveOp(state: AdventureState, hero: Hero, op: Op) {
       } else if (op.then) resolveOp(state, hero, op.then);
       return;
     }
+    case "discard-card": {
+      const card = p.hand[op.handIndex];
+      if (card) p.discard.push(...p.hand.splice(op.handIndex, 1));
+      return;
+    }
     case "enemy-discard": {
       const enemy = getPlayer(state, op.player);
       if (enemy.hand.length === 0) return;
@@ -718,7 +734,37 @@ function spendMp(hero: Hero, n: number) {
   }
 }
 
+/** Pathfinding, Angel Wings: a Hero with MP left moves on through guarded Fields and enemy Heroes without resolving them. */
+function passesThrough(state: AdventureState, hero: Hero): boolean {
+  if (!hero.pathfinding || totalMp(hero) < 1) return false;
+  const info = fieldAt(state, hero.pos)!;
+  const enemy = state.heroes.some((h) => h.owner !== hero.owner && sameHex(h.pos, hero.pos));
+  return enemy || isGuarded(state, info, marksAt(state, hero.pos));
+}
+
 function endTurn(state: AdventureState) {
+  const me = currentPlayer(state);
+  // Pathfinding: the Field the Hero ends the move on is resolved now.
+  for (const h of state.heroes) {
+    if (h.owner !== me.id || !h.pathfinding) continue;
+    h.pathfinding = false;
+    const info = fieldAt(state, h.pos)!;
+    if (state.heroes.some((o) => o.owner !== h.owner && sameHex(o.pos, h.pos)) || isGuarded(state, info, marksAt(state, h.pos))) {
+      enterField(state, h);
+      return;
+    }
+  }
+  // Logistics: at the end of the Turn, the Main Hero moves to an adjacent empty Field.
+  const to = me.cardFx?.logistics;
+  if (to) {
+    me.cardFx!.logistics = undefined;
+    const hero = state.heroes.find((h) => h.owner === me.id && h.kind === "main");
+    const f = fieldAt(state, to);
+    if (hero && f && areAdjacent(hero.pos, to) && categoryOf(f.field.location) === "empty" && !state.heroes.some((h) => sameHex(h.pos, to))) {
+      hero.pos = { ...to };
+      log(state, { type: "move", heroId: hero.id, to });
+    }
+  }
   for (const h of state.heroes) {
     if (h.owner !== currentPlayer(state).id) continue;
     if (h.flying && categoryOf(fieldAt(state, h.pos)!.field.location) === "blocked") throw new IllegalAction("a flying Hero cannot end the move on a blocked Field (Fly)");
@@ -802,6 +848,10 @@ function startRound(state: AdventureState) {
       const gained: Resources = { ...p.production };
       for (const [r, n] of Object.entries(state.effects.nextIncome) as [Resource, number][]) {
         gained[r] = Math.max(0, gained[r] + n);
+      }
+      // Ring of Sulfur, Cart of Ore (Permanent): one more resource each Resources Round.
+      for (const e of p.permanent ? cardInfo(p.permanent).options.flatMap((o) => o.effects ?? []) : []) {
+        if (e.kind === "card" && e.fx.k === "periodic") gained[e.fx.resource] += 1;
       }
       for (const r of Object.keys(gained) as Resource[]) p.resources[r] += gained[r];
       log(state, { type: "income", player: p.id, gained });

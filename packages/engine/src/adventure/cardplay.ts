@@ -8,6 +8,7 @@ import { shuffle } from "./dice.ts";
 import { cardInfo, type CardInfo, type DeckName, type Effect } from "./cards.ts";
 import { getSpell } from "@heroes/data";
 import { spellDiscards, spellPowerModifier, SPELL_TARGETING } from "../combat/spells.ts";
+import { cardPower, findSpell, resolveCardFx, type FxEnv } from "./cardfx.ts";
 import { fieldAt } from "./engine.ts";
 import { hexDistance, sameHex, type Hex } from "./hex.ts";
 import { categoryOf } from "./locations.ts";
@@ -134,6 +135,13 @@ export function flushQueue(state: AdventureState) {
 }
 
 function startSearch(state: AdventureState, p: Player, deck: DeckName, n: number, source: string, fromDiscard: boolean) {
+  (p.cardFx ??= {}).lastSearch = { deck, n };
+  // Basic X Magic (Permanent): take the first Spell of the School instead of Searching the Spell Deck.
+  const basic = p.permanent?.match(/^ability\+?:basic_(air|earth|fire|water)_magic$/);
+  if (deck === "spell" && !fromDiscard && basic) {
+    findSpell(state, p, (c) => getSpell(c.slice("spell:".length)).school === basic[1]);
+    return;
+  }
   tidyPile(state, deck);
   const pile = state.decks[deck];
   if (pile.deck.length === 0 && pile.discard.length === 0) return;
@@ -248,14 +256,10 @@ function spellState(ctx: CombatContext, side: Side, round: number) {
 export interface MapSpellResult {
   move?: { heroId: string; to: Hex };
   mine?: Hex;
+  /** Diplomacy: the Neutral Combat is skipped and the Field visited. */
+  skipCombat?: boolean;
 }
 
-/** Power a card gives when played to empower a Spell (p. 26): its +Power effect, or +1 for any Spell. */
-function powerOf(info: CardInfo, option: number): number {
-  if (info.kind === "spell") return 1;
-  const fx = info.options[option]?.effects ?? [];
-  return fx.reduce((n, e) => n + (e.kind === "power" && !e.school ? e.n : 0), 0);
-}
 
 export interface PlayResult {
   /** Combat actions the engine must run for the card, in order. */
@@ -291,14 +295,29 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
   } else if (ph.type === "turn") {
     if (state.players[state.current]!.id !== p.id) throw new IllegalAction("cards are played on your own Turn (p. 22)");
     if (opt.timing.includes("activation")) throw new IllegalAction("Activation effects are played in Combat (p. 22)");
+  } else if (ph.type === "combat-setup" && opt.effects?.some((e) => e.kind === "card" && e.fx.k === "diplomacy")) {
+    // Diplomacy answers a Combat with Neutral Units as it begins.
   } else {
     throw new IllegalAction("finish the current step first");
   }
 
   // Expert Effects available this Round (p. 24).
   const empower = a.empower ?? [];
-  const used = [a.handIndex, ...empower.map((e) => e.handIndex)];
+  const discards = a.discard ?? [];
+  const used = [a.handIndex, ...empower.map((e) => e.handIndex), ...discards];
   if (new Set(used).size !== used.length) throw new IllegalAction("each card is played once");
+  if (discards.some((i) => !p.hand[i])) throw new IllegalAction("no such card in hand");
+  // Cards discarded as a cost: exactly n, up to n, or any number (card texts).
+  const allFx = [...(opt.effects ?? []), ...empower.flatMap((e) => cardInfo(p.hand[e.handIndex] ?? "stat:power").options[e.option]?.effects ?? [])];
+  const cost = allFx.flatMap((e) => (e.kind === "card" && e.fx.k === "discard" ? [e.fx] : []));
+  const removes = allFx.some((e) => e.kind === "card" && (e.fx.k === "remove-search" || e.fx.k === "remove-other"));
+  for (const c of cost) {
+    if (c.n !== undefined && discards.length !== c.n) throw new IllegalAction(`discard ${c.n} card(s) to play this`);
+    if (c.upTo !== undefined && discards.length > c.upTo) throw new IllegalAction(`discard up to ${c.upTo} cards`);
+  }
+  if (removes && discards.length !== 1) throw new IllegalAction("choose the card to Remove");
+  if (cost.length === 0 && !removes && discards.length > 0) throw new IllegalAction("this card does not discard cards");
+  const school0 = info.kind === "spell" ? (info.school ?? a.school ?? null) : null;
   let experts = opt.expert ? 1 : 0;
   let power = 0;
   for (const e of empower) {
@@ -307,13 +326,14 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
     const ci = cardInfo(c);
     if (!ci.options[e.option]) throw new IllegalAction("pick one of the card's effects");
     if (ci.options[e.option]!.expert) experts += 1;
-    power += powerOf(ci, e.option);
+    power += ci.kind === "spell" ? 1 : cardPower(ci.options[e.option]!.effects, school0, discards.length);
   }
   if (p.expertUsed + experts > expertLimit(playerLevel(state, p.id))) {
     throw new IllegalAction("no Expert Effect left this Round (p. 24)");
   }
 
   const result: PlayResult = { combat: [], map: {} };
+  let castPower = 0;
   if (info.kind === "spell") {
     const school = info.school ?? a.school ?? null;
     if (p.permanent) {
@@ -329,21 +349,37 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
       power = Math.max(0, power + spellPowerModifier(ph.combat, side, school, activation !== null && s0.activation !== activation));
       if (activation) s0.activation = activation;
     }
-    if (power < opt.power) throw new IllegalAction(`this effect needs ${opt.power} Power (p. 26)`);
+    // Orbs double the Power paid for their School; Tomes cast one Spell of theirs without paying.
+    if (school && p.cardFx?.doubleSchool?.includes(school)) power *= 2;
+    const free = !!school && !!p.cardFx?.freeSchool?.includes(school);
+    if (free) p.cardFx!.freeSchool = p.cardFx!.freeSchool!.filter((x) => x !== school);
+    else if (power < opt.power) throw new IllegalAction(`this effect needs ${opt.power} Power (p. 26)`);
+    if (ctx?.rules?.noSpells) throw new IllegalAction("no Hero can use Spells in this Combat (Recanter's Cloak)");
+    if (ctx?.rules?.noZeroPower && power === 0 && !free) throw new IllegalAction("no Spell with 0 Power in this Combat (Recanter's Cloak)");
     if (ctx && side) {
       const s = spellState(ctx, side, ph.type === "combat" ? ph.combat.round : 0);
-      if (s.cast >= s.limit) throw new IllegalAction("one Spell per Combat Round (p. 26)");
+      if (s.cast >= s.limit + (ctx.rules?.spellLimit?.[side] ?? 0)) throw new IllegalAction("one Spell per Combat Round (p. 26)");
       s.cast += 1;
       s.last = card;
+      s.lastEmpower = empower.map((e) => p.hand[e.handIndex]!);
+      if (ctx.rules?.drawOnSpell?.includes(side)) drawCards(state, p, 1); // Thunder Helmet
     }
+    castPower = free ? opt.power : power;
   } else if (empower.length > 0) {
     throw new IllegalAction("only Spells are empowered");
   }
 
   // The played cards leave the hand.
   const empowerCards = empower.map((e) => p.hand[e.handIndex]!);
+  const discarded = discards.map((i) => p.hand[i]!);
   for (const i of [...used].sort((x, y) => y - x)) p.hand.splice(i, 1);
-  for (const c of empowerCards) discardCard(p, c);
+  for (const [k, c] of empowerCards.entries()) {
+    // "Remove this card to gain +5 Power" (Orbs) when it pays for a Spell.
+    const fx = cardInfo(c).options[empower[k]!.option]?.effects ?? [];
+    if (fx.some((e) => e.kind === "card" && e.fx.k === "remove-self")) (p.removed ??= []).push(c);
+    else discardCard(p, c);
+  }
+  for (const c of discarded) discardCard(p, c);
   if (opt.timing.includes("permanent")) {
     if (p.permanent) discardCard(p, p.permanent);
     p.permanent = card;
@@ -353,7 +389,41 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
   p.expertUsed += experts;
   log(state, { type: "play-card", player: p.id, card, option: a.option, automated: !!opt.effects, empower: empowerCards });
 
-  for (const e of opt.effects ?? []) applyEffect(state, p, e, a, side, ctx, info.name, result);
+  const env: FxEnv = {
+    state,
+    p,
+    a,
+    card: info.name,
+    side,
+    ctx,
+    combat: ph.type === "combat" ? ph.combat : null,
+    out: result,
+    discarded,
+    helpers: {
+      drawCards,
+      queueSearch: (deck, n) => queueFirst(state, { kind: "search", player: p.id, deck, n, source: "card" }),
+      queueChoice: (options) => queueFirst(state, { kind: "choice", player: p.id, options, source: "card" }),
+      level: playerLevel(state, p.id),
+      isSea: (() => {
+        const hero = mainHero(state, p.id);
+        return !!hero && fieldAt(state, hero.pos)?.tile.group === "sea";
+      })(),
+    },
+  };
+  for (const e of opt.effects ?? []) {
+    if (e.kind === "card") resolveCardFx(env, e.fx);
+    else if (!env.stop) applyEffect(state, p, e, a, side, ctx, info.name, result, castPower);
+  }
+  // "Remove this card" and "put this card back into your hand".
+  const after = opt.effects ?? [];
+  if (!opt.timing.includes("permanent") && after.some((e) => e.kind === "card" && (e.fx.k === "remove-self" || e.fx.k === "return-self"))) {
+    const at = p.discard.lastIndexOf(card);
+    if (at >= 0) {
+      p.discard.splice(at, 1);
+      if (after.some((e) => e.kind === "card" && e.fx.k === "remove-self")) (p.removed ??= []).push(card);
+      else p.hand.push(card);
+    }
+  }
   // Familiars and Neutral Pegasi: the caster discards cards from hand (the last ones, unit cards).
   if (info.kind === "spell" && ph.type === "combat" && side) {
     for (let n = spellDiscards(ph.combat, side); n > 0 && p.hand.length > 0; n--) discardCard(p, p.hand.pop()!);
@@ -370,6 +440,7 @@ function applyEffect(
   ctx: CombatContext | null,
   source: string,
   out: PlayResult,
+  castPower = 0,
 ) {
   const ph = state.phase;
   const combat = ph.type === "combat" ? ph.combat : null;
@@ -440,7 +511,7 @@ function applyEffect(
       if (ctx && side && combat) spellState(ctx, side, combat.round).limit += e.n;
       return;
     case "cast":
-      castSpell(state, p, e.spell, e.tier, a, side, combat, out);
+      castSpell(state, p, e.spell, e.tier, a, side, combat, out, castPower);
       return;
   }
 }
@@ -454,6 +525,7 @@ function castSpell(
   side: Side | null,
   combat: import("../combat/types.ts").CombatState | null,
   out: PlayResult,
+  power: number,
 ) {
   const spell = getSpell(id);
   const targeting = SPELL_TARGETING[id];
@@ -479,7 +551,7 @@ function castSpell(
     out.combat.push({
       type: "spell",
       side,
-      cast: { spell: id, tier, school, level: spell.level, targets, spaces: a.spaces, stat: a.stat },
+      cast: { spell: id, tier, school, level: spell.level, targets, spaces: a.spaces, stat: a.stat, power },
       source: spell.name,
     });
     if (id === "slayer") drawCards(state, p, 1); // "After resolving this attack, draw 1 card."

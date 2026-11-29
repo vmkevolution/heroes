@@ -13,6 +13,8 @@ import {
   playerLevel,
   recruitable,
   SPELL_TARGETING,
+  cardNeeds,
+  cardPower,
   TRADE_RATES,
   fieldAt,
   hexDistance,
@@ -230,9 +232,17 @@ function PlayCard({
   const [stat, setStat] = useState<"attack" | "defense" | "initiative">("attack");
   const [hex, setHex] = useState<string>("");
   const spec = info.kind === "spell" ? SPELL_TARGETING[info.id] : undefined;
+  const needs = info.options.map((o) => cardNeeds(o.effects));
+  const unitCount = Math.max(spec?.units ?? 0, ...needs.map((n) => n.units));
+  const spaceCount = Math.max(spec?.spaces ?? 0, ...needs.map((n) => n.spaces));
+  const wantsDiscard = needs.some((n) => n.discard !== undefined);
+  const wantsArmy = needs.some((n) => n.army);
+  const [discard, setDiscard] = useState<number[]>([]);
+  const [armyIndex, setArmyIndex] = useState<string>("");
   const needsTarget = (o: (typeof info.options)[number]) =>
-    !!context.combat && (spec ? spec.units > 0 : !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff"));
-  const mapHexes = info.kind === "spell" && ["dimension_door", "town_portal", "view_earth"].includes(info.id) ? spellHexes(state, player, info.id) : [];
+    !!context.combat && (spec ? spec.units > 0 : unitCount > 0 || !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff"));
+  const hexMode = info.kind === "spell" && ["dimension_door", "town_portal", "view_earth"].includes(info.id) ? info.id : needs.some((n) => n.hex) ? "logistics" : null;
+  const mapHexes = hexMode ? spellHexes(state, player, hexMode) : [];
   const cells = Array.from({ length: 20 }, (_, i) => ({ col: i % 4, row: Math.floor(i / 4) }));
   // Cards that can pay for a Spell's Power: other Spells (+1) and cards with a +Power effect.
   const powerCards = player.hand
@@ -240,8 +250,12 @@ function PlayCard({
     .filter(({ i }) => i !== index)
     .map(({ card, i }) => {
       const ci = cardInfo(card);
-      const n = ci.kind === "spell" ? 1 : (ci.options[0]?.effects ?? []).reduce((s, e) => s + (e.kind === "power" && !e.school ? e.n : 0), 0);
-      return { card, i, n };
+      const spellSchool = (info.school ?? school) as "fire";
+      // The option giving the most Power to this Spell (Orbs and School cards give theirs on the Expert side).
+      const best = ci.options
+        .map((o, option) => ({ option, n: ci.kind === "spell" ? 1 : cardPower(o.effects, spellSchool, 0) }))
+        .sort((x, y) => y.n - x.n)[0] ?? { option: 0, n: 0 };
+      return { card, i, n: best.n, option: best.option };
     })
     .filter((x) => x.n > 0);
   const power = powerCards.filter((x) => empower.includes(x.i)).reduce((s, x) => s + x.n, 0);
@@ -284,7 +298,7 @@ function PlayCard({
         </label>
       )}
       {info.options.some(needsTarget) &&
-        Array.from({ length: Math.max(1, spec?.units ?? 1) }, (_, k) => (
+        Array.from({ length: Math.max(1, unitCount) }, (_, k) => (
           <label key={`u${k}`} className="small">
             {c.target}
             {k > 0 ? ` ${k + 1}` : ""}{" "}
@@ -302,7 +316,7 @@ function PlayCard({
           </label>
         ))}
       {context.combat &&
-        Array.from({ length: spec?.spaces ?? 0 }, (_, k) => (
+        Array.from({ length: spaceCount }, (_, k) => (
           <label key={`s${k}`} className="small">
             {c.space(k + 1)}{" "}
             <select value={spaces[k] ?? ""} onChange={(e) => setSpaces(Object.assign([...spaces], { [k]: e.target.value }))}>
@@ -341,6 +355,34 @@ function PlayCard({
         </label>
       )}
       {spec?.answer && <p className="muted small">{c.answerHint}</p>}
+      {wantsDiscard && (
+        <div className="empower">
+          <span className="muted small">{c.discardCost}</span>
+          {player.hand.map((h, i) =>
+            i === index ? null : (
+              <label key={i} className="chk">
+                <input type="checkbox" checked={discard.includes(i)} onChange={() => setDiscard(discard.includes(i) ? discard.filter((x) => x !== i) : [...discard, i])} />
+                {cardInfo(h).name}
+              </label>
+            ),
+          )}
+        </div>
+      )}
+      {wantsArmy && (
+        <label className="small">
+          {c.armyUnit}{" "}
+          <select value={armyIndex} onChange={(e) => setArmyIndex(e.target.value)}>
+            <option value="">{c.chooseTarget}</option>
+            {player.army.map((u, i) =>
+              u.variant === "few" ? (
+                <option key={i} value={i}>
+                  {unitName(u.unitId)}
+                </option>
+              ) : null,
+            )}
+          </select>
+        </label>
+      )}
       <ol className="options">
         {info.options.map((o, i) => (
           <li key={i} className={o.effects ? "auto" : "manual"}>
@@ -358,11 +400,13 @@ function PlayCard({
                     handIndex: index,
                     option: i,
                     target: target || undefined,
-                    targets: spec ? [target, ...more].filter(Boolean) : undefined,
+                    targets: spec || unitCount > 1 ? [target, ...more].filter(Boolean) : undefined,
+                    discard: wantsDiscard ? discard : undefined,
+                    armyIndex: armyIndex ? Number(armyIndex) : undefined,
                     spaces: spaces.filter(Boolean).map((k) => ({ col: Number(k.split(",")[0]), row: Number(k.split(",")[1]) })),
                     stat: spec?.stat ? stat : undefined,
                     hex: hex ? { q: Number(hex.split(",")[0]), r: Number(hex.split(",")[1]) } : undefined,
-                    empower: empower.map((handIndex) => ({ handIndex, option: 0 })),
+                    empower: empower.map((handIndex) => ({ handIndex, option: powerCards.find((x) => x.i === handIndex)?.option ?? 0 })),
                     school: info.school === null && info.kind === "spell" ? (school as "fire") : undefined,
                   })
                 }
@@ -403,7 +447,9 @@ function spellHexes(state: AdventureState, player: Player, spell: string): { hex
       const d = hexDistance(hero.pos, h);
       const flag = marksAt(state, h).flag;
       const ok =
-        spell === "dimension_door"
+        spell === "logistics"
+          ? d === 1 && f.field.location === "empty_field" && !state.heroes.some((x) => hexKey(x.pos) === k)
+          : spell === "dimension_door"
           ? d > 0 && d <= 3
           : spell === "town_portal"
             ? (loc === "town" || loc === "settlement" || loc === "random_town") && flag === player.id

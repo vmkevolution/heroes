@@ -34,7 +34,7 @@ export interface CombatUnit {
   /** Changes from cards that last until the end of the Combat (e.g. Haste, p. 26). */
   buffs?: Partial<Record<BuffStat, number>>;
   /** Tokens that last a few Combat Rounds (Weakness, Ogres' Attack token): applied through `until` (a round number). */
-  timed?: { stat: BuffStat; amount: number; until: number }[];
+  timed?: TimedToken[];
   /** Faction cubes from Haspids, Wyverns or Manticores: each activation removes one for 1 damage. */
   poison?: number;
   /** Once-per-Combat abilities already used, and whether the unit was flipped from Pack to Few. */
@@ -51,7 +51,15 @@ export type UnitFx =
   | { kind: "air-shield"; n: number }
   | { kind: "anti-magic" }
   | { kind: "berserk" }
-  | { kind: "disrupted" }
+  | { kind: "disrupted"; round?: number }
+  /** Shaman's Puppet: the unit rolls 2 dice and keeps the lower one during this round. */
+  | { kind: "low2"; round: number }
+  /** Pendant of Second Sight: no Paralysis this Combat. */
+  | { kind: "no-paralysis" }
+  /** Pendant of Negativity: Spells of this School have no effect on the unit. */
+  | { kind: "ward-school"; school: "air" | "earth" | "fire" | "water" }
+  /** Orb of Vulnerability: the unit's abilities about Spells do not apply. */
+  | { kind: "no-spell-guard" }
   | { kind: "fire-shield"; n: number; round: number }
   | { kind: "forget" }
   | { kind: "sorrow" }
@@ -78,9 +86,18 @@ export interface SpellCast {
   targets?: string[];
   spaces?: Pos[];
   stat?: BuffStat;
+  /** Power paid (Resistance and the Surcoat of Counterpoise answer Spells of 1 Power or less). */
+  power?: number;
 }
 
 export type BuffStat = "attack" | "defense" | "hp" | "initiative";
+/** A Statistic change until the end of Combat Round `until`; `cond` limits it to attacks on non-adjacent units (Archery). */
+export interface TimedToken {
+  stat: BuffStat;
+  amount: number;
+  until: number;
+  cond?: "non-adjacent";
+}
 
 /** Siege Combat (p. 46): 3 Walls and 1 Gate across the middle row. */
 export const WALL_ROW = 2;
@@ -99,7 +116,21 @@ export type CardEffect =
   | { kind: "heal"; uid: string; amount: number }
   | { kind: "buff"; uid: string; stat: BuffStat; amount: number }
   | { kind: "paralyze"; uid: string }
-  | { kind: "defend"; uid: string };
+  | { kind: "defend"; uid: string }
+  /** Remove any effect or Paralysis (Shaman's Puppet, Pendant of Second Sight, Boots of Polarity). */
+  | { kind: "cleanse"; uid: string }
+  /** Tactics: two of your units switch places. */
+  | { kind: "swap"; uid: string; other: string }
+  /** Necklace of Swiftness: one of your units moves 1 space. */
+  | { kind: "move"; uid: string; to: Pos }
+  | { kind: "fx"; uid: string; fx: UnitFx }
+  | { kind: "timed"; uid: string; token: TimedToken }
+  /** Changes to the attack about to be rolled (`uid` is the attacking unit). */
+  | { kind: "pending"; uid: string; ignoreDie?: boolean; dieMultiplier?: number; fortune?: number }
+  /** Combat-wide rules from Artifacts (`uid` is empty). */
+  | { kind: "flag"; uid: ""; flag: "no-penalty" | "no-rerolls" | "no-spell-damage"; side: Side }
+  /** Ballistics: destroy Walls, the Gate or the Arrow Tower (`uid` is empty). */
+  | { kind: "siege"; uid: ""; cols: number[]; tower: boolean };
 
 /** Stats as resolved from the unit card, before temporary modifiers. */
 export interface UnitStats {
@@ -126,6 +157,8 @@ export interface PendingAttack {
   ignoreDefense?: boolean;
   negateDie?: boolean;
   slayerDice?: number;
+  /** Centaur's Axe: the die result counts this many times. */
+  dieMultiplier?: number;
   fortune?: { side: Side; n: number };
 }
 
@@ -169,6 +202,8 @@ export interface CombatState {
   walls?: SiegeWall[];
   rng: RngState;
   phase: Phase;
+  /** Combat-wide rules from Artifacts: Golden Bow, Spirit of Oppression, Orb of Inhibition. */
+  flags?: { noPenalty?: Side[]; noRerolls?: boolean; noSpellDamage?: boolean };
   /** Fire Walls and Force Fields on the board. */
   hazards?: Hazard[];
   /** Mirth: the side rerolls its Attack dice once, until `until` ("combat", a round number, or one activation). */

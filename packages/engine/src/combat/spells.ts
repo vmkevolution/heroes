@@ -85,7 +85,7 @@ const GUARDS: Record<string, SpellGuard> = {
 };
 
 export function spellGuardOf(u: Pick<CombatUnit, "unitId" | "variant"> & Pick<Partial<CombatUnit>, "fx">): SpellGuard {
-  if (u.fx?.some((f) => f.kind === "disrupted")) return {}; // Disrupting Ray
+  if (u.fx?.some((f) => f.kind === "disrupted" || f.kind === "no-spell-guard")) return {}; // Disrupting Ray, Orb of Vulnerability
   return GUARDS[`${u.unitId}/${u.variant}`] ?? GUARDS[u.unitId] ?? {};
 }
 
@@ -302,6 +302,7 @@ class Cast {
     if (this.cast.school && g.schools?.includes(this.cast.school)) return "immune";
     if (damage && ((arrow && g.arrowDamage) || (this.cast.school && g.schoolDamage?.includes(this.cast.school)))) return "immune";
     if (this.ongoing && g.ignoreOngoing) return "ongoing";
+    if (this.cast.school && u.fx?.some((f) => f.kind === "ward-school" && f.school === this.cast.school)) return "immune";
     if (g.save && (this.cast.targets ?? []).includes(u.uid)) {
       // Dwarves roll once per Spell that targets them.
       if (!this.saves.has(u.uid)) this.saves.set(u.uid, internals.roll(this.state) === 1);
@@ -316,7 +317,7 @@ class Cast {
     if (!this.affects(u, true)) return true;
     const g = spellGuardOf(u);
     const aura = this.state.units.some((o) => o !== u && o.side === u.side && isAdjacent(o.pos, u.pos) && spellGuardOf(o).reduceAura);
-    const amount = Math.max(0, n - (g.reduce ?? 0) - (aura ? 1 : 0));
+    const amount = this.state.flags?.noSpellDamage ? 0 : Math.max(0, n - (g.reduce ?? 0) - (aura ? 1 : 0)); // Orb of Inhibition
     internals.log(this.state, { type: "effect", side: this.side, effect: { kind: "damage", uid: u.uid, amount }, source: this.cast.spell });
     return internals.applyDamage(this.state, u, amount);
   }

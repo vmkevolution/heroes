@@ -53,6 +53,11 @@ export function gainMp(state: AdventureState, hero: Hero, n: number) {
 /** Morale Tokens (p. 19). Necropolis ignores Morale. */
 export function changeMorale(state: AdventureState, p: Player, delta: 1 | -1) {
   if (p.faction === "necropolis") return;
+  // Crest of Valor: the next Negative Morale is ignored.
+  if (delta < 0 && p.cardFx?.ignoreNegativeMorale) {
+    p.cardFx.ignoreNegativeMorale = false;
+    return;
+  }
   if (delta > 0) p.morale = p.morale < 0 ? 0 : 1;
   else if (p.morale > 0) p.morale = 0;
   else if (p.morale === 0) p.morale = -1;

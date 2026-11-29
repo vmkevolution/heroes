@@ -51,7 +51,7 @@ const MOVE_RANGE = { ground: 3, flying: 3, ranged: 1 } as const;
 export function statsOf(u: Pick<CombatUnit, "unitId" | "variant"> & Pick<Partial<CombatUnit>, "buffs" | "timed">): UnitStats {
   const v = getVariant(u.unitId, u.variant);
   const b: Partial<Record<string, number>> = { ...u.buffs };
-  for (const t of u.timed ?? []) b[t.stat] = (b[t.stat] ?? 0) + t.amount;
+  for (const t of u.timed ?? []) if (!t.cond) b[t.stat] = (b[t.stat] ?? 0) + t.amount;
   return {
     type: v.type,
     attack: Math.max(0, v.attack + (b.attack ?? 0)),
@@ -190,6 +190,7 @@ export function hasRangedPenalty(state: CombatState, attacker: CombatUnit, targe
   if (statsOf(attacker).type !== "ranged") return false;
   // The Arrow Tower is not affected by anything related to positioning, either way (p. 46).
   if (isTower(attacker) || isTower(target)) return false;
+  if (state.flags?.noPenalty?.includes(attacker.side)) return false; // Golden Bow
   const free = abilityOf(attacker).noPenalty;
   if (free === "all") return false;
   if (free === "adjacent" && isAdjacent(attacker.pos, target.pos)) return false;
@@ -347,8 +348,32 @@ export function dealEffectDamage(prev: CombatState, uid: string, amount: number)
 // Internals (mutate the cloned draft)
 
 function applyCardEffect(state: CombatState, side: Side, effect: CardEffect, source: string) {
-  const unit = getUnitByUid(state, effect.uid);
   log(state, { type: "effect", side, effect, source });
+  if (effect.kind === "flag") {
+    const f = (state.flags ??= {});
+    if (effect.flag === "no-penalty") f.noPenalty = [...(f.noPenalty ?? []), effect.side];
+    else if (effect.flag === "no-rerolls") f.noRerolls = true;
+    else f.noSpellDamage = true;
+    return;
+  }
+  if (effect.kind === "siege") {
+    if (!state.walls) throw new IllegalAction("play this card during a siege");
+    for (const col of effect.cols) {
+      const w = state.walls.find((x) => x.col === col && !x.destroyed);
+      if (!w) throw new IllegalAction("choose a standing Wall or Gate");
+      w.destroyed = true;
+      log(state, { type: "wall-destroyed", uid: source, col, kind: w.kind });
+    }
+    const tower = state.units.find(isTower);
+    if (effect.tower && tower) {
+      state.units = state.units.filter((x) => x !== tower);
+      log(state, { type: "damage", uid: tower.uid, amount: 0, flipped: false, defeated: true });
+    }
+    towerFalls(state);
+    settle(state);
+    return;
+  }
+  const unit = getUnitByUid(state, effect.uid);
   switch (effect.kind) {
     case "damage":
       applyDamage(state, unit, effect.amount);
@@ -360,11 +385,45 @@ function applyCardEffect(state: CombatState, side: Side, effect: CardEffect, sou
       unit.buffs = { ...unit.buffs, [effect.stat]: (unit.buffs?.[effect.stat] ?? 0) + effect.amount };
       break;
     case "paralyze":
-      unit.paralyzed = true;
+      if (!unit.fx?.some((f) => f.kind === "no-paralysis")) unit.paralyzed = true;
       break;
     case "defend":
       unit.defending = true;
       break;
+    case "cleanse":
+      unit.paralyzed = false;
+      unit.poison = 0;
+      unit.fx = unit.fx?.filter((f) => !["berserk", "forget", "sorrow", "disrupted", "low2"].includes(f.kind));
+      unit.timed = unit.timed?.filter((t) => t.amount > 0);
+      for (const k of Object.keys(unit.buffs ?? {}) as (keyof NonNullable<typeof unit.buffs>)[]) if ((unit.buffs![k] ?? 0) < 0) delete unit.buffs![k];
+      break;
+    case "swap": {
+      const other = getUnitByUid(state, effect.other);
+      if (other.side !== unit.side || unit.side !== side) throw new IllegalAction("switch two of your own units");
+      [unit.pos, other.pos] = [other.pos, unit.pos];
+      break;
+    }
+    case "move":
+      if (unit.side !== side || !isAdjacent(unit.pos, effect.to) || isBlocked(state, effect.to, side)) throw new IllegalAction("move one of your units to an adjacent empty space");
+      log(state, { type: "move", uid: unit.uid, from: unit.pos, to: effect.to });
+      unit.pos = { ...effect.to };
+      fireWallAt(state, unit);
+      break;
+    case "fx":
+      unit.fx = [...(unit.fx ?? []).filter((f) => f.kind !== effect.fx.kind), effect.fx];
+      break;
+    case "timed":
+      (unit.timed ??= []).push({ ...effect.token });
+      break;
+    case "pending": {
+      const ph = state.phase;
+      if (ph.type !== "reaction") throw new IllegalAction("play this card when an attack is about to be rolled (p. 43)");
+      if (ph.attack.attackerUid !== unit.uid) throw new IllegalAction("this card works on the attacking unit");
+      if (effect.ignoreDie) ph.attack.ignoreDie = true;
+      if (effect.dieMultiplier) ph.attack.dieMultiplier = effect.dieMultiplier;
+      if (effect.fortune) ph.attack.fortune = { side, n: effect.fortune };
+      break;
+    }
   }
   settle(state);
 }
@@ -415,7 +474,7 @@ function startRound(state: CombatState) {
     u.retaliated = false;
     // Tokens "for 2 Combat Rounds" end with the round they were placed in plus one.
     if (u.timed) u.timed = u.timed.filter((t) => t.until >= state.round);
-    if (u.fx) u.fx = u.fx.filter((f) => f.kind !== "fire-shield" || f.round >= state.round);
+    if (u.fx) u.fx = u.fx.filter((f) => !((f.kind === "fire-shield" || f.kind === "disrupted") && f.round !== undefined && f.round < state.round));
   }
   if (state.hazards) state.hazards = state.hazards.filter((h) => h.until === undefined || h.until >= state.round);
   for (const side of ["attacker", "defender"] as const) {
@@ -527,6 +586,8 @@ function advance(state: CombatState) {
 
 function endActivation(state: CombatState, uid: string) {
   log(state, { type: "end-activation", uid });
+  const u = state.units.find((x) => x.uid === uid);
+  if (u?.fx) u.fx = u.fx.filter((f) => f.kind !== "low2");
   if (!checkOver(state)) advance(state);
 }
 
@@ -568,16 +629,21 @@ function attackDie(state: CombatState, attacker: CombatUnit, target: CombatUnit,
     return { rolls, die: rolls.filter((r) => r > 0).reduce((a, b) => a + b, 0) };
   }
   const m = state.mirth?.[attacker.side];
-  const mirth = !!m && (m.combat || (m.round === state.round && (m.uid === undefined || m.uid === then.uid)));
+  const noRerolls = !!state.flags?.noRerolls; // Spirit of Oppression
+  const mirth = !noRerolls && !!m && (m.combat || (m.round === state.round && (m.uid === undefined || m.uid === then.uid)));
   const one = () => {
     let r = roll(state);
+    if (noRerolls) return r;
     if (ab.reroll?.includes(r)) r = roll(state);
     else if (ab.rerollIfMoved && then.moved && r === -1 && then.uid === attacker.uid) r = roll(state);
     else if (mirth && r === -1) r = roll(state); // Mirth: each Attack die may be rerolled once
     return r;
   };
   // A unit retaliating against Dread Knights (Few) rolls 2 dice and keeps the lower one.
-  const low2 = pending.penalty || (pending.retaliation && !!abilityOf(target).retaliatorLow2);
+  const low2 =
+    pending.penalty ||
+    (pending.retaliation && !!abilityOf(target).retaliatorLow2) ||
+    !!attacker.fx?.some((f) => f.kind === "low2" && f.round === state.round); // Shaman's Puppet
   const high2 = ab.dice === "high2";
   let rolls: number[];
   let die: number;
@@ -595,14 +661,14 @@ function attackDie(state: CombatState, attacker: CombatUnit, target: CombatUnit,
     die = rolls[0]!;
   }
   // Fortune: the caster rerolls a bad result (their own −1, or the enemy's +1).
-  if (pending.fortune) {
+  if (pending.fortune && !noRerolls) {
     const bad = pending.fortune.side === attacker.side ? -1 : 1;
     for (let i = 0; i < pending.fortune.n && die === bad && rolls.length === 1; i++) {
       die = roll(state);
       rolls.push(die);
     }
   }
-  return { rolls, die: die + (ab.dieBonus ?? 0) };
+  return { rolls, die: (die + (ab.dieBonus ?? 0)) * (pending.dieMultiplier ?? 1) };
 }
 
 function resolveAttack(state: CombatState, pending: PendingAttack, then: ActivationResume) {
@@ -631,7 +697,8 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
     (then.uid === attacker.uid && !pending.retaliation ? then.bonus ?? 0 : 0) +
     (ab.bonusVs && target.unitId === ab.bonusVs.unitId ? ab.bonusVs.n : 0) +
     (ab.extraOnFaces?.faces.includes(dieResult) ? ab.extraOnFaces.n : 0) +
-    (ab.flippedBonus && attacker.flipped ? ab.flippedBonus : 0);
+    (ab.flippedBonus && attacker.flipped ? ab.flippedBonus : 0) +
+    (isAdjacent(attacker.pos, target.pos) ? 0 : (attacker.timed ?? []).filter((x) => x.cond === "non-adjacent" && x.stat === "attack").reduce((n, x) => n + x.amount, 0));
   if (pending.retaliation && tab.retaliationMinus) attackValue -= tab.retaliationMinus;
   let cardDefense = ab.ignoreDefense || pending.ignoreDefense ? 0 : d.defense;
   cardDefense -= ab.defenseCut ?? 0;
@@ -821,7 +888,7 @@ function continueActivation(state: CombatState, then: ActivationResume) {
 
 /** Paralysis from a unit ability (p. 42), unless the target ignores it. */
 function paralyze(state: CombatState, source: CombatUnit, target: CombatUnit) {
-  if (abilityOf(target).ignoreParalysis || !state.units.includes(target)) return;
+  if (abilityOf(target).ignoreParalysis || !state.units.includes(target) || target.fx?.some((f) => f.kind === "no-paralysis")) return;
   target.paralyzed = true;
   log(state, { type: "ability", uid: source.uid, ability: "paralyze", targetUid: target.uid });
 }

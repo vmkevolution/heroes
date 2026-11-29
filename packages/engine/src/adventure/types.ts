@@ -28,8 +28,10 @@ export interface Hero {
   bonusMp: number;
   /** Main Hero only (p. 21). */
   experience: number;
-  /** Fly (spell card): moves through blocked Fields this Turn. */
+  /** Fly (spell card), Pathfinding: moves through blocked Fields this Turn. */
   flying?: boolean;
+  /** Pathfinding, Angel Wings: moves through guarded Fields and enemy Heroes this Turn, resolving only the last one. */
+  pathfinding?: boolean;
 }
 
 /** A card pile with its own Discard Pile (p. 22). The top of a pile is the end of its array. */
@@ -84,6 +86,21 @@ export interface Player {
   /** Full Rounds played without a Town or Settlement: the third one eliminates (p. 11). */
   roundsWithoutBase: number;
   eliminated: boolean;
+  /** Lasting effects of played Ability and Artifact cards (see adventure/cardfx.ts). */
+  cardFx?: {
+    /** Legion artifacts: gold off the next unit recruited or reinforced. */
+    discount?: number;
+    /** Wisdom: the next Spell Book costs less and Searches more. */
+    wisdom?: { discount: number; search: number };
+    /** Tomes: the next Spell of the School needs no Power. Orbs: Power counts double. */
+    freeSchool?: School[];
+    doubleSchool?: School[];
+    ignoreNegativeMorale?: boolean;
+    /** The last Search, for the Pendant of Courage. */
+    lastSearch?: { deck: DeckName; n: number };
+    /** Logistics: where the Main Hero moves at the end of the Turn. */
+    logistics?: Hex;
+  };
 }
 
 export interface PlacedTile {
@@ -145,7 +162,9 @@ export type Op =
   | { op: "remove"; handIndex: number; then?: "gold" | "experience" | "search-own-deck" | "market" | Op }
   | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; cost?: number }
   /** Tavern (p. 79): the chosen enemy discards a random card from their hand. */
-  | { op: "enemy-discard"; player: PlayerId };
+  | { op: "enemy-discard"; player: PlayerId }
+  /** Discard this card from hand (Charm of Mana, Shackles of War). */
+  | { op: "discard-card"; handIndex: number };
 
 export interface NeutralFoe {
   kind: "neutral";
@@ -179,9 +198,11 @@ export interface CombatContext {
   /** Board positions chosen during Combat setup. */
   placements: Partial<Record<Side, Placement[]>>;
   /** Spells cast for their effect per Combat Round (p. 26), and extra allowance from cards. */
-  spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null; activation?: string }>>;
+  spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null; activation?: string; lastEmpower?: string[] }>>;
   /** Siege: the column the defender put the Gate in (p. 46). */
   gateCol?: number;
+  /** Rules from Artifacts for this Combat: Recanter's Cloak, Thunder Helmet, Shackles of War, Necklace of Dragonteeth. */
+  rules?: { noZeroPower?: boolean; noSpells?: boolean; drawOnSpell?: Side[]; shackled?: Side[]; spellLimit?: Partial<Record<Side, number>> };
 }
 
 export type AdventurePhase =
@@ -322,8 +343,12 @@ export type AdventureAction =
       spaces?: { col: number; row: number }[];
       /** Prayer: the Statistic raised. */
       stat?: "attack" | "defense" | "initiative";
-      /** Map Spells: the Field chosen (Dimension Door, Town Portal, View Earth). */
+      /** Map Spells: the Field chosen (Dimension Door, Town Portal, View Earth, Logistics). */
       hex?: Hex;
+      /** Hand indexes discarded (or Removed) as the card's cost. */
+      discard?: number[];
+      /** Necromancy: the unit of the Unit Deck to Reinforce. */
+      armyIndex?: number;
       empower?: { handIndex: number; option: number }[];
       school?: School;
     }

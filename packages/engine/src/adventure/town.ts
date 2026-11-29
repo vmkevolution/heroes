@@ -123,15 +123,22 @@ export function recruit(state: AdventureState, recruits: string[], reinforce: nu
   const p = townActor(state, player);
   if (p.town.used.population) throw new IllegalAction("the Population Token is already used this Round");
   if (recruits.length + reinforce.length === 0) throw new IllegalAction("nothing to recruit");
+  // Legion artifacts: gold off the first unit paid for.
+  const discounted = (c: Partial<Resources>): Partial<Resources> => {
+    const off = Math.min(p.cardFx?.discount ?? 0, c.gold ?? 0);
+    if (!off) return c;
+    p.cardFx!.discount = 0;
+    return { ...c, gold: (c.gold ?? 0) - off };
+  };
   for (const i of new Set(reinforce)) {
     if (!canReinforce(p, i)) throw new IllegalAction("reinforcing needs a Citadel and the unit's Dwelling (p. 36)");
-    pay(state, p, costOf(getVariant(p.army[i]!.unitId, "pack").cost));
+    pay(state, p, discounted(costOf(getVariant(p.army[i]!.unitId, "pack").cost)));
     p.army[i]!.variant = "pack";
     log(state, { type: "recruit", player: p.id, unitId: p.army[i]!.unitId, variant: "pack" });
   }
   for (const id of recruits) {
     if (!recruitable(p).includes(id)) throw new IllegalAction("recruiting needs the unit's Dwelling (p. 36)");
-    pay(state, p, costOf(getVariant(id, "few").cost));
+    pay(state, p, discounted(costOf(getVariant(id, "few").cost)));
     p.army.push({ unitId: id, variant: "few" });
     log(state, { type: "recruit", player: p.id, unitId: id, variant: "few" });
   }
@@ -173,9 +180,12 @@ export function canUseSpellBook(state: AdventureState, p: Player): boolean {
 export function spellBook(state: AdventureState, player?: PlayerId) {
   const p = townActor(state, player);
   if (!canUseSpellBook(state, p)) throw new IllegalAction("the Spell Book needs a Mage Guild built in an earlier Round (p. 18)");
-  pay(state, p, { gold: getTown(p.faction).spellBookCost });
+  // Wisdom: the Spell Book costs 2 gold less and Searches more.
+  const wisdom = p.cardFx?.wisdom;
+  if (wisdom) p.cardFx!.wisdom = undefined;
+  pay(state, p, { gold: Math.max(0, getTown(p.faction).spellBookCost - (wisdom?.discount ?? 0)) });
   p.town.used.spellBook = true;
-  queueFirst(state, { kind: "search", player: p.id, deck: "spell", n: 2, source: "spell_book" });
+  queueFirst(state, { kind: "search", player: p.id, deck: "spell", n: wisdom?.search ?? 2, source: "spell_book" });
 }
 
 export function trade(state: AdventureState, sell: Resource, buy: Resource, times: number) {
