@@ -44,6 +44,7 @@ import { HeroTab } from "./shell/HeroTab.tsx";
 import { WorldMap3D, type FieldHighlight, type MapPick } from "./shell/WorldMap3D.tsx";
 import { TownTab } from "./shell/TownTab.tsx";
 import { CombatStage } from "./shell/CombatStage.tsx";
+import { FirstTurnGuide, Handover, RoundStart } from "./shell/GuideOverlays.tsx";
 
 const PLAYER_COLORS = ["#d64541", "#3b82d6", "#2fa36b", "#c7a12a", "#9b59b6", "#e67e22"];
 const RESOURCES: Resource[] = ["gold", "buildingMaterials", "valuables"];
@@ -83,6 +84,8 @@ export function AdventureScreen({
   const [handPick, setHandPick] = useState<number | null>(null);
   const [focusKey, setFocusKey] = useState(0);
   const [focusHex, setFocusHex] = useState<Hex | null>(null);
+  const [seenRound, setSeenRound] = useState(0);
+  const [revealedFor, setRevealedFor] = useState<string | null>(null);
   const recenter = (h: Hex | null = null) => {
     setFocusHex(h);
     setFocusKey((k) => k + 1);
@@ -173,6 +176,9 @@ export function AdventureScreen({
   const hoverInfo = hover ? fieldAt(state, hover) : null;
   const viewer = local(me.id) ? me : (state.players.find((p) => local(p.id)) ?? me);
   const myTurnHere = inTurn && myMove;
+  // Hotseat: several people share this screen, so the next player's hand stays hidden until they are ready.
+  const hotseat = state.players.filter((p) => local(p.id) && !state.ai.players.includes(p.id) && !p.eliminated).length > 1;
+  const handover = hotseat && local(me.id) && !state.ai.players.includes(me.id) && revealedFor !== me.id && ph.type !== "over";
   const viewerHero = state.heroes.find((h) => h.owner === viewer.id && h.kind === "main") ?? state.heroes.find((h) => h.owner === viewer.id) ?? null;
   const shownHero = myTurnHere ? hero : viewerHero;
 
@@ -560,6 +566,9 @@ export function AdventureScreen({
           </div>
         </div>
       )}
+      {tab === "map" && myTurnHere && state.round <= 2 && <FirstTurnGuide />}
+      {handover && <Handover state={state} player={me} color={playerColor(me.id)} onReady={() => setRevealedFor(me.id)} />}
+      {seenRound < state.round && ph.type !== "over" && <RoundStart state={state} playerColor={playerColor} onClose={() => setSeenRound(state.round)} />}
     </div>
   );
 }

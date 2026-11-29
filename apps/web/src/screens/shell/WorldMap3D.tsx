@@ -128,9 +128,9 @@ function HeroStandee({ heroId, pos, color, main, selected }: { heroId: string; p
   const portrait = useMemo(() => {
     const t = tex.clone();
     t.colorSpace = THREE.SRGBColorSpace;
-    // The portrait is the left part of the Hero card (≈ 125 × 190 px of 300 × 213).
-    t.repeat.set(0.4, 0.86);
-    t.offset.set(0.01, 0.07);
+    // The portrait is the top-left part of the Hero card (x 5–125, y 5–122 of 300 × 213), cut to the standee's 0.7 ratio.
+    t.repeat.set(0.27, 0.55);
+    t.offset.set(0.08, 0.427);
     t.needsUpdate = true;
     return t;
   }, [tex]);
