@@ -3,8 +3,11 @@
  * "download every image for offline play" request. Nothing runs from file:// (the offline copy).
  */
 import { useEffect, useState } from "react";
+import { Capacitor } from "@capacitor/core";
 
-const supported = () => "serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost");
+/** Inside the Android or iPhone app the files are already on the device: no service worker, no install. */
+export const isNativeApp = () => Capacitor.isNativePlatform();
+const supported = () => !isNativeApp() && "serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost");
 
 export function registerServiceWorker() {
   if (!import.meta.env.PROD || !supported()) return;
