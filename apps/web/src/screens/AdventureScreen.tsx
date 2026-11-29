@@ -44,7 +44,7 @@ import { getHero as heroCard, getTile, getTown } from "@heroes/data";
 import { Minimap } from "./shell/Minimap.tsx";
 import { HeroTab } from "./shell/HeroTab.tsx";
 import { WorldMap3D, type FieldHighlight, type MapPick } from "./shell/WorldMap3D.tsx";
-import { TownScreen } from "./TownScreen.tsx";
+import { TownTab } from "./shell/TownTab.tsx";
 
 const PLAYER_COLORS = ["#d64541", "#3b82d6", "#2fa36b", "#c7a12a", "#9b59b6", "#e67e22"];
 const RESOURCES: Resource[] = ["gold", "buildingMaterials", "valuables"];
@@ -471,10 +471,7 @@ export function AdventureScreen({
           </>
         )}
         {tab === "town" && (
-          <main className="shell-page">
-            {error && <p className="error">{error}</p>}
-            <TownScreen state={state} player={viewer} act={act} onClose={() => setTab("map")} inline />
-          </main>
+          <TownTab state={state} player={viewer} act={act} error={error} />
         )}
         {tab === "hero" && (
           <HeroTab state={state} player={viewer} act={act} canAct={myTurnHere && viewer.id === me.id} hidden={hideHand} pick={handPick} error={error} />
