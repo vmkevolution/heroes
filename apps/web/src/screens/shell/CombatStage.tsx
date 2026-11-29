@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { lazy, Suspense, useState, type ReactNode } from "react";
 import { getHero as heroCard, getTile, getVariant } from "@heroes/data";
 import {
   cardSide,
@@ -27,8 +27,10 @@ import { useI18n } from "../../i18n.tsx";
 import { assetImage, cardImage, unitName } from "../../cards.ts";
 import { CombatLog, damageRange, PhasePanel } from "../CombatScreen.tsx";
 import { HandPanel } from "../CardsPanels.tsx";
-import { CombatBoard3D, type CombatGround } from "./CombatBoard3D.tsx";
-import { tileImage } from "./WorldMap3D.tsx";
+import type { CombatGround } from "./CombatBoard3D.tsx";
+import { tileImage } from "./assets.ts";
+
+const CombatBoard3D = lazy(() => import("./CombatBoard3D.tsx").then((m) => ({ default: m.CombatBoard3D })));
 
 const HEX_W = 140;
 const HEX_R = HEX_W / Math.sqrt(3);
@@ -205,6 +207,7 @@ export function CombatStage({
           <div className="board-label bottom" style={{ borderColor: sideColor.attacker }}>
             {t.attacker} · {sideNames.attacker}
           </div>
+          <Suspense fallback={<div className="loading-3d">…</div>}>
           <CombatBoard3D
             combat={combat}
             ground={ground}
@@ -217,6 +220,7 @@ export function CombatStage({
             onCell={onCell}
             onHover={setHoverUid}
           />
+          </Suspense>
           {pv && (
             <div className="panel attack-preview">
               <span className="lbl">{s.previewTitle}</span>

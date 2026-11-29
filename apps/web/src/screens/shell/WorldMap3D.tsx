@@ -2,6 +2,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
 import { Billboard, Html, OrbitControls, useTexture } from "@react-three/drei";
 import * as THREE from "three";
+import { backImage, cardUrl, textureUrl, tileImage } from "./assets.ts";
 import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
 import { getHero as heroCard } from "@heroes/data";
 import { hexKey, marksAt, fieldAt, sameHex, tileHexes, type AdventureState, type Hex, type PlacedTile } from "@heroes/engine";
@@ -12,10 +13,6 @@ const HEX_R = HEX_W / Math.sqrt(3);
 const TILE_W = 420;
 const TILE_H = 5 * HEX_R;
 const S = 1 / 100;
-const BASE = import.meta.env.BASE_URL;
-const BACKS: Record<string, string> = { starting: "1", far: "2-3", near: "4-5", center: "6-7" };
-export const tileImage = (tileId: string) => `${BASE}tiles/${tileId.replace("#", "x")}.webp`;
-const backImage = (group: string) => `${BASE}tiles/back-${BACKS[group] ?? "2-3"}.webp`;
 
 export const hexToWorld = (h: Hex): [number, number] => [HEX_W * (h.q + h.r / 2) * S, 1.5 * HEX_R * h.r * S];
 
@@ -41,7 +38,7 @@ function useSrgb(tex: { colorSpace: string; anisotropy: number }) {
 
 function TileMesh({ tile, preview }: { tile: PlacedTile; preview: PendingTile | null }) {
   const faceUp = tile.faceUp || !!preview;
-  const tex = useTexture(faceUp ? tileImage(preview?.tileId ?? tile.tileId) : backImage(tile.group));
+  const tex = useTexture(textureUrl(faceUp ? tileImage(preview?.tileId ?? tile.tileId) : backImage(tile.group)));
   useSrgb(tex);
   const [x, z] = hexToWorld(tile.center);
   const rot = preview ? preview.rotation : tile.rotation;
@@ -56,7 +53,7 @@ function TileMesh({ tile, preview }: { tile: PlacedTile; preview: PendingTile | 
 }
 
 function PlacingTile({ pending }: { pending: PendingTile }) {
-  const tex = useTexture(tileImage(pending.tileId));
+  const tex = useTexture(textureUrl(tileImage(pending.tileId)));
   useSrgb(tex);
   const [x, z] = hexToWorld(pending.center);
   return (
@@ -124,7 +121,7 @@ function FieldPicker({
 /** A Hero standee: portrait from the Hero card, framed in the player's colour, on a round base. */
 function HeroStandee({ heroId, pos, color, main, selected }: { heroId: string; pos: [number, number]; color: string; main: boolean; selected: boolean }) {
   const card = heroCard(heroId);
-  const tex = useTexture(`${BASE}cards/${card.image}`);
+  const tex = useTexture(textureUrl(cardUrl(card.image!)));
   const portrait = useMemo(() => {
     const t = tex.clone();
     t.colorSpace = THREE.SRGBColorSpace;

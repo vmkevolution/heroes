@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import "./shell/shell.css";
 import { astrologers, getVariant, type Resource } from "@heroes/data";
 import {
@@ -41,10 +41,26 @@ import { cardInfo } from "@heroes/engine";
 import { getHero as heroCard, getTile, getTown } from "@heroes/data";
 import { Minimap } from "./shell/Minimap.tsx";
 import { HeroTab } from "./shell/HeroTab.tsx";
-import { WorldMap3D, type FieldHighlight, type MapPick } from "./shell/WorldMap3D.tsx";
+import type { FieldHighlight, MapPick } from "./shell/WorldMap3D.tsx";
+
+const WorldMap3D = lazy(() => import("./shell/WorldMap3D.tsx").then((m) => ({ default: m.WorldMap3D })));
 import { TownTab } from "./shell/TownTab.tsx";
 import { CombatStage } from "./shell/CombatStage.tsx";
 import { FirstTurnGuide, Handover, RoundStart } from "./shell/GuideOverlays.tsx";
+import { play, setSound, soundOn } from "../sfx.ts";
+
+/** Sound cue per action (combat actions by their own type). */
+const SOUND: Partial<Record<string, Parameters<typeof play>[0]>> = {
+  move: "move",
+  discover: "card",
+  "place-tile": "card",
+  build: "build",
+  recruit: "recruit",
+  "hire-hero": "recruit",
+  "play-card": "card",
+  "end-turn": "turn",
+  attack: "hit",
+};
 
 const PLAYER_COLORS = ["#d64541", "#3b82d6", "#2fa36b", "#c7a12a", "#9b59b6", "#e67e22"];
 const RESOURCES: Resource[] = ["gold", "buildingMaterials", "valuables"];
@@ -85,6 +101,7 @@ export function AdventureScreen({
   const [focusKey, setFocusKey] = useState(0);
   const [focusHex, setFocusHex] = useState<Hex | null>(null);
   const [seenRound, setSeenRound] = useState(0);
+  const [sound, setSoundState] = useState(soundOn);
   const [revealedFor, setRevealedFor] = useState<string | null>(null);
   const recenter = (h: Hex | null = null) => {
     setFocusHex(h);
@@ -119,6 +136,8 @@ export function AdventureScreen({
     const err = onAction(action);
     setError(err);
     if (!err) {
+      const cue = SOUND[action.type === "combat" ? action.action.type : action.type];
+      if (cue) play(cue);
       setPending(null);
       setPlacing(null);
     }
@@ -301,6 +320,15 @@ export function AdventureScreen({
               <button className="btn" onClick={() => setLang(lang === "fr" ? "en" : "fr")}>
                 {t.language}
               </button>
+              <button
+                className="btn"
+                onClick={() => {
+                  setSound(!sound);
+                  setSoundState(!sound);
+                }}
+              >
+                {sound ? s.soundOff : s.soundOn}
+              </button>
               {onExit && (
                 <button className="btn" onClick={onExit}>
                   {s.exit}
@@ -330,6 +358,7 @@ export function AdventureScreen({
         {tab === "map" && (
           <>
             <main className="shell-map" onMouseLeave={() => setHover(null)}>
+              <Suspense fallback={<div className="loading-3d">…</div>}>
               <WorldMap3D
                 state={state}
                 playerColor={playerColor}
@@ -343,6 +372,7 @@ export function AdventureScreen({
                 onPick={pickField}
                 onHover={setHover}
               />
+              </Suspense>
               {hoverInfo && !menu && (
                 <div className="map-hover">
                   <FieldDetails state={state} hex={hover!} t={t} playerName={playerName} />
@@ -415,7 +445,7 @@ export function AdventureScreen({
                 {myTurnHere &&
                   me.tileSupply.map((id, i) => (
                     <button key={id} className={`btn ${placing === i ? "primary" : ""}`} disabled={!hero || totalMp(hero) < 1} onClick={() => setPlacing(placing === i ? null : i)}>
-                      {a.placeTile} ({id})
+                      {a.placeTile} ({id.replace("#", "")})
                     </button>
                   ))}
               </div>
@@ -568,7 +598,10 @@ export function AdventureScreen({
       )}
       {tab === "map" && myTurnHere && state.round <= 2 && <FirstTurnGuide />}
       {handover && <Handover state={state} player={me} color={playerColor(me.id)} onReady={() => setRevealedFor(me.id)} />}
-      {seenRound < state.round && ph.type !== "over" && <RoundStart state={state} playerColor={playerColor} onClose={() => setSeenRound(state.round)} />}
+      {seenRound < state.round && ph.type !== "over" && <RoundStart state={state} playerColor={playerColor} onClose={() => {
+            setSeenRound(state.round);
+            play("round");
+          }} />}
     </div>
   );
 }

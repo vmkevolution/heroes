@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:offline": "vite build && node scripts/offline.mjs",
+    "build:offline": "HEROES_OFFLINE=1 vite build --outDir dist-build-offline && node scripts/offline.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

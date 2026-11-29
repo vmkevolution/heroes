@@ -1555,3 +1555,54 @@ table.income i,
     grid-template-columns: 1fr;
   }
 }
+.loading-3d {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sh-muted);
+  font-size: 28px;
+}
+
+/* ---------- Transitions ---------- */
+@keyframes sh-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sh-rise {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.98);
+  }
+}
+.shell-modal,
+.handover {
+  animation: sh-fade 0.2s ease-out;
+}
+.shell-modal-box,
+.handover-box,
+.guide-tip,
+.attack-preview,
+.map-menu,
+.shell-popover {
+  animation: sh-rise 0.22s ease-out;
+}
+.shell-page,
+.combat-body {
+  animation: sh-fade 0.18s ease-out;
+}
+.btn {
+  transition: background-color 0.12s, border-color 0.12s, transform 0.08s;
+}
+.btn:active:not([disabled]) {
+  transform: translateY(1px);
+}
+@media (prefers-reduced-motion: reduce) {
+  .shell *,
+  .shell {
+    animation: none !important;
+    transition: none !important;
+  }
+}

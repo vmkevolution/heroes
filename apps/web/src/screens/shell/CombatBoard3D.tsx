@@ -2,6 +2,7 @@ import { Suspense, useMemo, useRef } from "react";
 import { Canvas, useFrame, type ThreeEvent } from "@react-three/fiber";
 import { Html, useTexture } from "@react-three/drei";
 import * as THREE from "three";
+import { cardUrl, textureUrl } from "./assets.ts";
 import { COLS, ROWS, samePos, statsOf, type CombatState, type CombatUnit, type Pos, type Side } from "@heroes/engine";
 import { cardImage, unitName } from "../../cards.ts";
 
@@ -66,7 +67,7 @@ function Ground({ ground }: { ground: CombatGround }) {
 }
 
 function GroundPicture({ image, crop }: { image: string; crop: CombatGround["crop"] }) {
-  const tex = useTexture(image);
+  const tex = useTexture(textureUrl(image));
   const t = useMemo(() => {
     const c = tex.clone();
     c.colorSpace = THREE.SRGBColorSpace;
@@ -168,7 +169,7 @@ function UnitStandee({
   onHover: (uid: string | null) => void;
 }) {
   const img = cardImage(unit.unitId, unit.variant);
-  const tex = useTexture(img ?? `${import.meta.env.BASE_URL}cards/adventure-back.webp`);
+  const tex = useTexture(textureUrl(img ?? cardUrl("adventure-back.webp")));
   useMemo(() => {
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 8;
