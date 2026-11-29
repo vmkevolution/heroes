@@ -32,19 +32,18 @@ import {
   type PlacedTile,
   type Player,
   type PlayerId,
-  type Side,
 } from "@heroes/engine";
 import { ScenarioPanel } from "./ScenarioPanel.tsx";
 import { useI18n, type Messages } from "../i18n.tsx";
 import { assetImage, cardArt, cardImage, unitName } from "../cards.ts";
-import { CombatView } from "./CombatScreen.tsx";
-import { CardText, describeOp, HandPanel, ManualPanel, RefreshBox, SearchBox, TownPanel, TradePanel } from "./CardsPanels.tsx";
-import { cardInfo, cardSide } from "@heroes/engine";
+import { describeOp, RefreshBox, SearchBox, TradePanel } from "./CardsPanels.tsx";
+import { cardInfo } from "@heroes/engine";
 import { getHero as heroCard, getTile, getTown } from "@heroes/data";
 import { Minimap } from "./shell/Minimap.tsx";
 import { HeroTab } from "./shell/HeroTab.tsx";
 import { WorldMap3D, type FieldHighlight, type MapPick } from "./shell/WorldMap3D.tsx";
 import { TownTab } from "./shell/TownTab.tsx";
+import { CombatStage } from "./shell/CombatStage.tsx";
 
 const PLAYER_COLORS = ["#d64541", "#3b82d6", "#2fa36b", "#c7a12a", "#9b59b6", "#e67e22"];
 const RESOURCES: Resource[] = ["gold", "buildingMaterials", "valuables"];
@@ -166,7 +165,7 @@ export function AdventureScreen({
   }, [heroPosKey]);
 
   if (ph.type === "combat") {
-    return <CombatPanel state={state} act={act} error={error} playerName={playerName} local={local} session={session} />;
+    return <CombatStage state={state} act={act} error={error} playerName={playerName} playerColor={playerColor} local={local} session={session} />;
   }
 
   const s = t.shell;
@@ -215,7 +214,7 @@ export function AdventureScreen({
     if (info?.tile.faceUp && info.field.location === "town" && marks.flag === viewer.id) actions.push({ label: s.openTown, run: () => setTab("town") });
     const why = !actions.length && myTurnHere && hero ? (totalMp(hero) < 1 ? s.noMp : info?.tile.faceUp ? s.tooFar : null) : null;
     const faceUp = !!info?.tile.faceUp;
-    const terrain = info && faceUp ? tileTerrain(info.tile.tileId) : null;
+    const terrain = info && faceUp ? tileTerrain(info.tile.tileId, t.shell.terrainName) : null;
     return {
       title: faceUp ? `${a.loc(info!.field.location)}${info!.field.faction ? ` (${a.faction(info!.field.faction)})` : ""}` : s.hiddenTile,
       kind: faceUp ? `${terrain ? `${s.terrain} : ${terrain}` : ""} · ${info!.tile.tileId}` : s.hiddenTileHint,
@@ -230,9 +229,6 @@ export function AdventureScreen({
     };
   }
 
-  const ownTown = state.tiles
-    .flatMap((tl) => (tl.faceUp ? tileHexes(tl) : []))
-    .find((h) => fieldAt(state, h)?.field.location === "town" && marksAt(state, h).flag === viewer.id);
   const level = playerLevel(state, viewer.id);
   const lastRound = [...state.log].reverse().find((e) => e.type === "round-start");
   const resourceRound = lastRound?.type === "round-start" && lastRound.resourceRound;
@@ -596,24 +592,9 @@ function ResIcon({ r }: { r: Resource }) {
   );
 }
 
-const TERRAIN_FR: Record<string, string> = {
-  Grass: "prairie",
-  Dirt: "terre",
-  Snow: "neige",
-  Swamp: "marais",
-  Rough: "rocailleux",
-  Highlands: "hautes terres",
-  Subterranean: "souterrain",
-  Water: "eau",
-  "Elemental Fire": "plan du feu",
-  "Elemental Water": "plan de l'eau",
-  "Elemental Air": "plan de l'air",
-  "Elemental Earth": "plan de la terre",
-};
-function tileTerrain(tileId: string): string | null {
+function tileTerrain(tileId: string, name: (terrain: string) => string): string | null {
   try {
-    const terrain = getTile(tileId).terrain;
-    return TERRAIN_FR[terrain] ?? terrain;
+    return name(getTile(tileId).terrain);
   } catch {
     return null;
   }
@@ -896,116 +877,53 @@ function CombatSetupBox({
           </div>
         </>
       )}
-      <ol className="picks">
+      <p className="muted small">{t.shell.setup.hint}</p>
+      <div className="setup-army">
         {army.map((u, i) => {
           const pick = picks.find((p) => p.armyIndex === i);
+          const img = cardImage(u.unitId, u.variant);
           return (
-            <li key={i} className={`pick ${pick ? "" : "off"}`}>
-              <input type="checkbox" checked={!!pick} onChange={() => toggle(i)} />
-              <span className="pick-name">
-                {unitName(u.unitId)} <em className="muted">{getVariant(u.unitId, u.variant).label}</em>
+            <button key={i} className={`setup-card ${pick ? "on" : ""}`} onClick={() => toggle(i)} title={unitName(u.unitId)}>
+              {img && <img src={img} alt="" />}
+              <span>
+                {pick ? "✓ " : ""}
+                {unitName(u.unitId)}
               </span>
-              {pick && (
-                <div className="segmented small">
-                  {(["back", "front"] as const).map((l) => (
-                    <button
-                      key={l}
-                      className={pick.line === l ? "on" : ""}
-                      onClick={() => setPicks(picks.map((p) => (p.armyIndex === i ? { ...p, line: l } : p)))}
-                    >
-                      {l === "back" ? t.backline : t.frontline}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </li>
+            </button>
           );
         })}
-      </ol>
+      </div>
+      <div className="setup-lanes">
+        {(["front", "back"] as const).map((line) => (
+          <div key={line} className={`setup-lane ${line}`}>
+            <span className="lbl">{line === "front" ? t.shell.setup.front : t.shell.setup.back}</span>
+            <div className="lane-cells">
+              {picks
+                .filter((p) => p.line === line)
+                .map((p) => {
+                  const u = army[p.armyIndex]!;
+                  const img = cardImage(u.unitId, u.variant);
+                  return (
+                    <button
+                      key={p.armyIndex}
+                      className="lane-unit"
+                      title={t.shell.setup.swap}
+                      onClick={() => setPicks(picks.map((x) => (x.armyIndex === p.armyIndex ? { ...x, line: line === "front" ? "back" : "front" } : x)))}
+                    >
+                      {img && <img src={img} alt="" />}
+                      <span>{line === "front" ? "↓" : "↑"}</span>
+                    </button>
+                  );
+                })}
+              {picks.every((p) => p.line !== line) && <span className="muted small">{t.shell.setup.empty}</span>}
+            </div>
+            <span className="muted small">{line === "front" ? t.shell.setup.frontHint : t.shell.setup.backHint}</span>
+          </div>
+        ))}
+      </div>
       <button className="btn primary" disabled={picks.length === 0} onClick={() => act({ type: "combat-setup", picks })}>
         {a.startFight}
       </button>
-    </div>
-  );
-}
-
-function CombatPanel({
-  state,
-  act,
-  error,
-  playerName,
-  local,
-  session,
-}: {
-  state: AdventureState;
-  act: (a: AdventureAction) => void;
-  error: string | null;
-  playerName: (id: string | null) => string;
-  local: (player: PlayerId) => boolean;
-  session?: ReactNode;
-}) {
-  const { t } = useI18n();
-  const a = t.adv;
-  const ph = state.phase;
-  if (ph.type !== "combat") throw new Error("not in combat");
-  const combat = ph.combat;
-  const names = new Map<string, string>();
-  const addUid = (uid: string) => names.set(uid, unitName(uid.slice(uid.indexOf("-") + 1)));
-  for (const u of combat.units) addUid(u.uid);
-  for (const e of combat.log) {
-    if ("uid" in e) addUid(e.uid);
-    if (e.type === "attack") {
-      addUid(e.attackerUid);
-      addUid(e.targetUid);
-    }
-  }
-  const sideNames: Record<Side, string> = {
-    attacker: playerName(sidePlayer(state, ph.context, "attacker")),
-    defender: playerName(sidePlayer(state, ph.context, "defender")),
-  };
-  const hero = getHero(state, ph.context.attackerHero);
-  const cph = combat.phase;
-  const activeSide = cph.type === "activation" ? combat.units.find((u) => u.uid === cph.uid)?.side : undefined;
-  const canSurrender = ph.context.foe.kind !== "neutral" && activeSide !== undefined;
-  return (
-    <div className="adventure-combat">
-      <h2>
-        {sideNames.attacker} {a.vs} {sideNames.defender}
-      </h2>
-      {session}
-      {error && <p className="error">{error}</p>}
-      {!playersToAct(state).some(local) && <p className="muted">{t.net.waitingFor(playersToAct(state).map(playerName).join(", "))}</p>}
-      <CombatView
-        state={combat}
-        onAction={(action) => act({ type: "combat", action })}
-        cards={null}
-        names={names}
-        sideNames={sideNames}
-        canContinue={totalMp(hero) >= 1}
-        extra={
-          <>
-            {cph.type === "round-end" && totalMp(hero) < 1 && <p className="warn">{a.noMpToContinue}</p>}
-            {canSurrender && (
-              <button className="btn" onClick={() => act({ type: "surrender", side: activeSide! })}>
-                {a.surrender} · {sideNames[activeSide!]}
-              </button>
-            )}
-            {(["attacker", "defender"] as const).map((side) => {
-              const owner = sidePlayer(state, ph.context, side);
-              if (!owner || !local(owner) || cardSide(state, ph.context, owner) !== side) return null;
-              return (
-                <HandPanel
-                  key={side}
-                  state={state}
-                  player={getPlayer(state, owner)}
-                  act={act}
-                  context={{ combat, side, unitNames: names }}
-                />
-              );
-            })}
-          </>
-        }
-      />
     </div>
   );
 }

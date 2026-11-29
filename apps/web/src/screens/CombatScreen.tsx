@@ -150,14 +150,14 @@ export function CombatView({ state, onAction, cards, names, sideNames, canContin
           </div>
         )}
 
-        <Log log={state.log} names={names} sideLabel={sideLabel} />
+        <CombatLog log={state.log} names={names} sideLabel={sideLabel} />
       </aside>
     </div>
   );
 }
 
 /** Possible damage against a target over the Attack Die results −1 to +1 (p. 42), before cards and tokens. */
-function damageRange(attacker: CombatUnit, target: CombatUnit): [number, number] {
+export function damageRange(attacker: CombatUnit, target: CombatUnit): [number, number] {
   const a = statsOf(attacker).attack;
   const d = statsOf(target).defense;
   return [Math.max(0, a - 1 - d), Math.max(0, a + 1 - d)];
@@ -217,7 +217,7 @@ function UnitToken({
   );
 }
 
-function PhasePanel({
+export function PhasePanel({
   state,
   cards,
   act,
@@ -398,7 +398,7 @@ function describe(
   }
 }
 
-function Log({
+export function CombatLog({
   log,
   names,
   sideLabel,

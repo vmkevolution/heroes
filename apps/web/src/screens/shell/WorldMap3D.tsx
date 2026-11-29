@@ -14,7 +14,7 @@ const TILE_H = 5 * HEX_R;
 const S = 1 / 100;
 const BASE = import.meta.env.BASE_URL;
 const BACKS: Record<string, string> = { starting: "1", far: "2-3", near: "4-5", center: "6-7" };
-const tileImage = (tileId: string) => `${BASE}tiles/${tileId.replace("#", "x")}.webp`;
+export const tileImage = (tileId: string) => `${BASE}tiles/${tileId.replace("#", "x")}.webp`;
 const backImage = (group: string) => `${BASE}tiles/back-${BACKS[group] ?? "2-3"}.webp`;
 
 export const hexToWorld = (h: Hex): [number, number] => [HEX_W * (h.q + h.r / 2) * S, 1.5 * HEX_R * h.r * S];
