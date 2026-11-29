@@ -239,6 +239,8 @@ function PlayCard({
   const wantsArmy = needs.some((n) => n.army);
   const [discard, setDiscard] = useState<number[]>([]);
   const [armyIndex, setArmyIndex] = useState<string>("");
+  const [brimstone, setBrimstone] = useState(false);
+  const cubes = player.faction === "inferno" && player.town.buildings.includes("special_2") ? (player.town.cubes ?? 0) : 0;
   const needsTarget = (o: (typeof info.options)[number]) =>
     !!context.combat && (spec ? spec.units > 0 : unitCount > 0 || !!o.effects?.some((e) => e.kind === "damage" || e.kind === "heal" || e.kind === "buff"));
   const hexMode = info.kind === "spell" && ["dimension_door", "town_portal", "view_earth"].includes(info.id) ? info.id : needs.some((n) => n.hex) ? "logistics" : null;
@@ -368,6 +370,12 @@ function PlayCard({
           )}
         </div>
       )}
+      {info.kind === "spell" && cubes > 0 && context.combat && (
+        <label className="chk small">
+          <input type="checkbox" checked={brimstone} onChange={() => setBrimstone(!brimstone)} />
+          {c.brimstone(cubes)}
+        </label>
+      )}
       {wantsArmy && (
         <label className="small">
           {c.armyUnit}{" "}
@@ -403,6 +411,7 @@ function PlayCard({
                     targets: spec || unitCount > 1 ? [target, ...more].filter(Boolean) : undefined,
                     discard: wantsDiscard ? discard : undefined,
                     armyIndex: armyIndex ? Number(armyIndex) : undefined,
+                    brimstone: brimstone || undefined,
                     spaces: spaces.filter(Boolean).map((k) => ({ col: Number(k.split(",")[0]), row: Number(k.split(",")[1]) })),
                     stat: spec?.stat ? stat : undefined,
                     hex: hex ? { q: Number(hex.split(",")[0]), r: Number(hex.split(",")[1]) } : undefined,
@@ -425,6 +434,33 @@ function PlayCard({
           {c.close}
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Special buildings used during a Combat: Cage of Warlords, Hall of Valhalla, Cover of Darkness. */
+export function CombatBuildings({ state, player, act }: { state: AdventureState; player: Player; act: (a: AdventureAction) => void }) {
+  const { t } = useI18n();
+  const c = t.cards;
+  const town = getTown(player.faction);
+  const uses: { slot: "special_1" | "special_2"; option: number; label: string }[] = [];
+  const built = (slot: "special_1" | "special_2") => player.town.buildings.includes(slot);
+  const name = (slot: string) => town.buildings.find((b) => b.slot === slot)?.name ?? slot;
+  if (player.faction === "fortress" && built("special_2") && (player.town.cubes ?? 0) > 0) {
+    uses.push({ slot: "special_2", option: 0, label: `${name("special_2")} : +1 ${t.statAttack}` });
+    uses.push({ slot: "special_2", option: 1, label: `${name("special_2")} : +1 ${t.statDefense}` });
+  }
+  if (player.faction === "stronghold" && built("special_1")) uses.push({ slot: "special_1", option: 0, label: `${name("special_1")} : +1 ${t.statAttack}` });
+  if (player.faction === "necropolis" && built("special_2")) uses.push({ slot: "special_2", option: 1, label: name("special_2") });
+  if (uses.length === 0) return null;
+  return (
+    <div className="buttons combat-buildings">
+      {uses.map((u) => (
+        <button key={`${u.slot}${u.option}`} className="btn small" onClick={() => act({ type: "town-special", player: player.id, slot: u.slot, option: u.option })}>
+          🏰 {u.label}
+        </button>
+      ))}
+      <span className="muted small">{c.buildingsInCombat}</span>
     </div>
   );
 }
@@ -599,6 +635,10 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
       return op.ops.map((o) => String(describeOp(o, player, t))).join(" + ");
     case "enemy-discard":
       return c.opEnemyDiscard(op.player.replace(/^p/, ""));
+    case "discard-card":
+      return c.opDiscardCard(player.hand[op.handIndex] ? cardInfo(player.hand[op.handIndex]!).name : "?");
+    case "thieves":
+      return c.opThieves(op.fromTop + 1);
   }
 }
 

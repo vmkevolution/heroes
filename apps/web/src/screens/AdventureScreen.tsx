@@ -1094,6 +1094,8 @@ function AdventureLog({
         return t.cards.ev.hire(playerName(e.player));
       case "trade":
         return t.cards.ev.trade(playerName(e.player), RES_ICON[e.sell], RES_ICON[e.buy], e.times);
+      case "peek":
+        return t.cards.ev.peek(playerName(e.player), e.cards.map((c) => cardInfo(c).name).join(", "));
       case "building-effect": {
         const p = state.players.find((x) => x.id === e.player);
         const b = p ? getTown(p.faction).buildings.find((x) => x.slot === e.slot)?.name : e.slot;

@@ -2,6 +2,9 @@ import { useState } from "react";
 import { getTown, getVariant, units, type BuildingSlot, type Resource } from "@heroes/data";
 import {
   buildable,
+  cardInfo,
+  fieldAt,
+  SPECIAL_USES,
   canAfford,
   canReinforce,
   canUseSpellBook,
@@ -221,6 +224,7 @@ export function TownTab({ state, player, act, error }: { state: AdventureState; 
                   <div key={x.slot} className="effect-row">
                     <b>{x.name}</b>
                     <CardText text={x.effect} className="small" />
+                    {(x.slot === "special_1" || x.slot === "special_2") && <SpecialUse state={state} player={player} slot={x.slot} act={act} />}
                   </div>
                 ))}
             </div>
@@ -390,6 +394,124 @@ function HirePanel({ state, player, act, myTurn }: { state: AdventureState; play
           </button>
         ))}
         {why && <p className="why">{why}</p>}
+      </div>
+    </div>
+  );
+}
+
+/** The choices of a faction special building that its owner uses on their Turn (adventure/buildings.ts). */
+function SpecialUse({ state, player, slot, act }: { state: AdventureState; player: Player; slot: "special_1" | "special_2"; act: (a: AdventureAction) => void }) {
+  const { t } = useI18n();
+  const c = t.cards;
+  const use = SPECIAL_USES[`${player.faction}:${slot}`];
+  const [handIndex, setHandIndex] = useState("");
+  const [discard, setDiscard] = useState<number[]>([]);
+  const [target, setTarget] = useState("");
+  const [school, setSchool] = useState("fire");
+  const [deck, setDeck] = useState("spell");
+  const [hex, setHex] = useState("");
+  if (!use) return null;
+  const id = `${player.faction}:${slot}`;
+  const options = Array.from({ length: use.options }, (_, i) => i).filter((i) => !use.combat?.includes(i));
+  if (options.length === 0) return <p className="muted small">{c.specialInCombat}</p>;
+  const myTurn = state.phase.type === "turn" && state.players[state.current]?.id === player.id;
+  const needsHand = ["castle:special_2", "tower:special_1", "dungeon:special_2"].includes(id);
+  const bases = Object.entries(state.marks)
+    .filter(([, m]) => m.flag === player.id)
+    .map(([k]) => k)
+    .filter((k) => {
+      const [q, r] = k.split(",").map(Number);
+      const loc = fieldAt(state, { q: q!, r: r! })?.field.location;
+      return loc === "town" || loc === "settlement" || loc === "random_town";
+    });
+  return (
+    <div className="special-use">
+      {needsHand && (
+        <select value={handIndex} onChange={(e) => setHandIndex(e.target.value)}>
+          <option value="">{c.chooseCard}</option>
+          {player.hand.map((h, i) => (
+            <option key={i} value={i}>
+              {cardInfo(h).name}
+            </option>
+          ))}
+        </select>
+      )}
+      {id === "necropolis:special_2" &&
+        player.hand.map((h, i) => (
+          <label key={i} className="chk">
+            <input type="checkbox" checked={discard.includes(i)} onChange={() => setDiscard(discard.includes(i) ? discard.filter((x) => x !== i) : [...discard, i])} />
+            {cardInfo(h).name}
+          </label>
+        ))}
+      {id === "inferno:special_1" && (
+        <>
+          <select value={target} onChange={(e) => setTarget(e.target.value)}>
+            <option value="">{c.chooseOpponent}</option>
+            {state.players
+              .filter((p) => p.id !== player.id && !p.eliminated)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+          </select>
+          <select value={hex} onChange={(e) => setHex(e.target.value)}>
+            <option value="">{c.chooseField}</option>
+            {bases.map((k) => (
+              <option key={k} value={k}>
+                {k}
+              </option>
+            ))}
+          </select>
+        </>
+      )}
+      {id === "conflux:special_1" && (
+        <select value={school} onChange={(e) => setSchool(e.target.value)}>
+          {Object.entries(c.schools).map(([k, v]) => (
+            <option key={k} value={k}>
+              {v}
+            </option>
+          ))}
+        </select>
+      )}
+      {id === "cove:special_1" && (
+        <select value={deck} onChange={(e) => setDeck(e.target.value)}>
+          {(["ability", "artifact", "spell"] as const).map((d) => (
+            <option key={d} value={d}>
+              {c.decks[d] ?? d}
+            </option>
+          ))}
+          {state.players.map((p) => (
+            <option key={p.id} value={p.id}>
+              {c.deckOf(p.name)}
+            </option>
+          ))}
+        </select>
+      )}
+      <div className="buttons">
+        {options.map((i) => (
+          <button
+            key={i}
+            className="btn small"
+            disabled={!myTurn}
+            onClick={() =>
+              act({
+                type: "town-special",
+                player: player.id,
+                slot,
+                option: i,
+                handIndex: handIndex ? Number(handIndex) : undefined,
+                discard,
+                target: target || undefined,
+                school: school as "fire",
+                deck,
+                hex: hex ? { q: Number(hex.split(",")[0]), r: Number(hex.split(",")[1]) } : undefined,
+              })
+            }
+          >
+            {id === "dungeon:special_1" ? c.tierNames[i] : use.options > 1 ? c.specialOption(i + 1) : c.specialUse}
+          </button>
+        ))}
       </div>
     </div>
   );

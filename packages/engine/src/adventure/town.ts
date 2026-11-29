@@ -4,6 +4,7 @@
 import { getTown, getVariant, units, type BuildingSlot, type Faction, type Resource, type Tier } from "@heroes/data";
 import { IllegalAction } from "../combat/engine.ts";
 import { queueFirst } from "./cardplay.ts";
+import { onSpecialBuilt, recruitPay } from "./buildings.ts";
 import { currentPlayer, fieldAt, gain, log, pay } from "./core.ts";
 import { SECONDARY_HERO_MP } from "./scenario.ts";
 import { sameHex, type Hex } from "./hex.ts";
@@ -93,9 +94,7 @@ export function build(state: AdventureState, slot: BuildingSlot, player?: Player
       { kind: "search", player: p.id, deck: "spell", n: 2, source: "mage_guild" },
       { kind: "search", player: p.id, deck: "spell", n: 2, source: "mage_guild" },
     );
-  } else if (slot.startsWith("special")) {
-    log(state, { type: "building-effect", player: p.id, slot });
-  }
+  } else onSpecialBuilt(state, p, slot);
 }
 
 /** Faction unit cards a player could recruit: one card per unit, so units already in the Unit Deck are out (p. 36). */
@@ -132,13 +131,16 @@ export function recruit(state: AdventureState, recruits: string[], reinforce: nu
   };
   for (const i of new Set(reinforce)) {
     if (!canReinforce(p, i)) throw new IllegalAction("reinforcing needs a Citadel and the unit's Dwelling (p. 36)");
-    pay(state, p, discounted(costOf(getVariant(p.army[i]!.unitId, "pack").cost)));
+    const cost = discounted(costOf(getVariant(p.army[i]!.unitId, "pack").cost));
+    const pub = Math.min(p.cardFx?.reinforceDiscount ?? 0, cost.gold ?? 0);
+    if (pub) p.cardFx!.reinforceDiscount = 0;
+    recruitPay(state, p, { ...cost, gold: (cost.gold ?? 0) - pub });
     p.army[i]!.variant = "pack";
     log(state, { type: "recruit", player: p.id, unitId: p.army[i]!.unitId, variant: "pack" });
   }
   for (const id of recruits) {
     if (!recruitable(p).includes(id)) throw new IllegalAction("recruiting needs the unit's Dwelling (p. 36)");
-    pay(state, p, discounted(costOf(getVariant(id, "few").cost)));
+    recruitPay(state, p, discounted(costOf(getVariant(id, "few").cost)));
     p.army.push({ unitId: id, variant: "few" });
     log(state, { type: "recruit", player: p.id, unitId: id, variant: "few" });
   }

@@ -33,6 +33,7 @@ export {
   type FieldInfo,
 } from "./adventure/engine.ts";
 export * from "./adventure/cards.ts";
+export { SPECIAL_USES } from "./adventure/buildings.ts";
 export { CARD_EFFECTS, cardNeeds, cardPower, type CardFx, type CardNeeds } from "./adventure/cardfx.ts";
 export {
   cardSide,

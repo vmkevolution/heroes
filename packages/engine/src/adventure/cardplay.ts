@@ -9,6 +9,7 @@ import { cardInfo, type CardInfo, type DeckName, type Effect } from "./cards.ts"
 import { getSpell } from "@heroes/data";
 import { spellDiscards, spellPowerModifier, SPELL_TARGETING } from "../combat/spells.ts";
 import { cardPower, findSpell, resolveCardFx, type FxEnv } from "./cardfx.ts";
+import { brimstonePower } from "./buildings.ts";
 import { fieldAt } from "./engine.ts";
 import { hexDistance, sameHex, type Hex } from "./hex.ts";
 import { categoryOf } from "./locations.ts";
@@ -349,6 +350,7 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
       power = Math.max(0, power + spellPowerModifier(ph.combat, side, school, activation !== null && s0.activation !== activation));
       if (activation) s0.activation = activation;
     }
+    if (a.brimstone) power += brimstonePower(p); // Inferno: one faction cube for +1 Power
     // Orbs double the Power paid for their School; Tomes cast one Spell of theirs without paying.
     if (school && p.cardFx?.doubleSchool?.includes(school)) power *= 2;
     const free = !!school && !!p.cardFx?.freeSchool?.includes(school);

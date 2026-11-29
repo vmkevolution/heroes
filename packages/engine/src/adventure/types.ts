@@ -47,6 +47,10 @@ export interface Town {
   used: { build: boolean; population: boolean; spellBook: boolean };
   /** The Spell Book Token cannot be used in the Round the Mage Guild is built (p. 18). */
   mageGuildRound: number | null;
+  /** Faction cubes on the Cage of Warlords (Fortress) or the Brimstone Stormclouds (Inferno). */
+  cubes?: number;
+  /** When each special building was last used ("r<round>" or "t<round>:<turn>"). */
+  specialUsed?: Partial<Record<"special_1" | "special_2", string>>;
 }
 
 export interface Player {
@@ -100,6 +104,8 @@ export interface Player {
     lastSearch?: { deck: DeckName; n: number };
     /** Logistics: where the Main Hero moves at the end of the Turn. */
     logistics?: Hex;
+    /** Cove Pub: gold off one Reinforcement this Astrologers' Round. */
+    reinforceDiscount?: number;
   };
 }
 
@@ -164,7 +170,9 @@ export type Op =
   /** Tavern (p. 79): the chosen enemy discards a random card from their hand. */
   | { op: "enemy-discard"; player: PlayerId }
   /** Discard this card from hand (Charm of Mana, Shackles of War). */
-  | { op: "discard-card"; handIndex: number };
+  | { op: "discard-card"; handIndex: number }
+  /** Thieves' Guild: this card of the deck's top 2 goes to its Discard Pile. */
+  | { op: "thieves"; deck: string; fromTop: number };
 
 export interface NeutralFoe {
   kind: "neutral";
@@ -202,7 +210,7 @@ export interface CombatContext {
   /** Siege: the column the defender put the Gate in (p. 46). */
   gateCol?: number;
   /** Rules from Artifacts for this Combat: Recanter's Cloak, Thunder Helmet, Shackles of War, Necklace of Dragonteeth. */
-  rules?: { noZeroPower?: boolean; noSpells?: boolean; drawOnSpell?: Side[]; shackled?: Side[]; spellLimit?: Partial<Record<Side, number>> };
+  rules?: { noZeroPower?: boolean; noSpells?: boolean; drawOnSpell?: Side[]; shackled?: Side[]; spellLimit?: Partial<Record<Side, number>>; coverUsed?: string };
 }
 
 export type AdventurePhase =
@@ -301,6 +309,7 @@ export type AdventureEvent =
   | { type: "remove-card"; player: PlayerId; card: string }
   | { type: "play-card"; player: PlayerId; card: string; option: number; automated: boolean; empower: string[] }
   | { type: "build"; player: PlayerId; slot: BuildingSlot }
+  | { type: "peek"; player: PlayerId; deck: string; cards: string[] }
   | { type: "recruit"; player: PlayerId; unitId: string; variant: string }
   | { type: "hire-hero"; player: PlayerId; heroId: string }
   | { type: "trade"; player: PlayerId; sell: Resource; buy: Resource; times: number }
@@ -349,6 +358,8 @@ export type AdventureAction =
       discard?: number[];
       /** Necromancy: the unit of the Unit Deck to Reinforce. */
       armyIndex?: number;
+      /** Inferno Brimstone Stormclouds: spend a faction cube for +1 Power. */
+      brimstone?: boolean;
       empower?: { handIndex: number; option: number }[];
       school?: School;
     }
@@ -359,6 +370,20 @@ export type AdventureAction =
    * announced; `player` is who acts (defaults to the current player).
    */
   | { type: "build"; slot: BuildingSlot; player?: PlayerId }
+  /** Uses a faction special building (adventure/buildings.ts): `option` is the numbered choice on its text. */
+  | {
+      type: "town-special";
+      player: PlayerId;
+      slot: "special_1" | "special_2";
+      option: number;
+      handIndex?: number;
+      discard?: number[];
+      hex?: Hex;
+      target?: PlayerId;
+      school?: School;
+      deck?: string;
+      count?: number;
+    }
   /** One use of the Population Token: any number of recruits and reinforcements (p. 36). */
   | { type: "recruit"; recruit: string[]; reinforce: number[]; player?: PlayerId }
   | { type: "hire-hero"; at: Hex; player?: PlayerId }

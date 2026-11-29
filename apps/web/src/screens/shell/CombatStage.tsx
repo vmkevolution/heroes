@@ -28,7 +28,7 @@ import {
 import { useI18n } from "../../i18n.tsx";
 import { assetImage, cardImage, unitName } from "../../cards.ts";
 import { CombatLog, damageRange, PhasePanel } from "../CombatScreen.tsx";
-import { HandPanel } from "../CardsPanels.tsx";
+import { CombatBuildings, HandPanel } from "../CardsPanels.tsx";
 import type { CombatGround } from "./CombatBoard3D.tsx";
 import { tileImage } from "./assets.ts";
 
@@ -326,7 +326,12 @@ export function CombatStage({
         <div className="combat-hand">
           {handSides.map((side) => {
             const o = owner(side)!;
-            return <HandPanel key={side} state={state} player={getPlayer(state, o)} act={act} context={{ combat, side, unitNames: names }} />;
+            return (
+              <div key={side}>
+                <HandPanel state={state} player={getPlayer(state, o)} act={act} context={{ combat, side, unitNames: names }} />
+                <CombatBuildings state={state} player={getPlayer(state, o)} act={act} />
+              </div>
+            );
           })}
         </div>
         <div className="combat-hero">

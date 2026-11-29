@@ -51,6 +51,7 @@ export function mayAct(state: AdventureState, action: AdventureAction, seats: re
   const ph = state.phase;
   switch (action.type) {
     case "play-card":
+    case "town-special":
     case "discard-card":
     case "morale":
     case "adjust":

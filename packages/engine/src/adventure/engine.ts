@@ -44,6 +44,7 @@ import { cardInfo } from "./cards.ts";
 import { runAutomation } from "./bot.ts";
 import { aiReactionBonus, isAiHero, resetAiDecks, resolveAiCard } from "./aihero.ts";
 import { build, cityHallOptions, cityHallRound, hireHero, recruit, refreshTowns, spellBook, trade } from "./town.ts";
+import { freelancerWin, specialRoundEffects, useSpecial } from "./buildings.ts";
 import {
   changeMorale,
   changeProduction,
@@ -526,6 +527,16 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
     case "build":
       build(state, action.slot, action.player);
       return state;
+    case "town-special": {
+      const out = useSpecial(state, action);
+      const cph = state.phase;
+      if (cph.type === "combat") {
+        for (const a of out) cph.combat = applyCombatAction(cph.combat, a);
+        if (cph.combat.phase.type === "over") finishCombat(state, cph.context, cph.combat);
+      }
+      flushQueue(state);
+      return state;
+    }
     case "recruit":
       recruit(state, action.recruit, action.reinforce, action.player);
       return state;
@@ -686,6 +697,16 @@ function resolveOp(state: AdventureState, hero: Hero, op: Op) {
       } else if (op.then) resolveOp(state, hero, op.then);
       return;
     }
+    case "thieves": {
+      const pile = op.deck === "ability" || op.deck === "artifact" || op.deck === "spell" ? state.decks[op.deck] : null;
+      const owner = pile ? null : getPlayer(state, op.deck);
+      const deck = pile ? pile.deck : owner!.deck;
+      const at = deck.length - 1 - op.fromTop;
+      if (at < 0) return;
+      const card = deck.splice(at, 1)[0]!;
+      (pile ? pile.discard : owner!.discard).push(card);
+      return;
+    }
     case "discard-card": {
       const card = p.hand[op.handIndex];
       if (card) p.discard.push(...p.hand.splice(op.handIndex, 1));
@@ -842,6 +863,7 @@ function startRound(state: AdventureState) {
     if (options.length === 1) resolveOp(state, mainHero(state, p.id) ?? state.heroes[0]!, options[0]!);
     else state.queue.push({ kind: "choice", player: p.id, source: "city_hall", options });
   }
+  specialRoundEffects(state, resourceRound);
   if (resourceRound) {
     for (const p of state.players) {
       if (p.eliminated) continue;
@@ -1599,6 +1621,7 @@ function finishCombat(state: AdventureState, ctx: CombatContext, combat: CombatS
     log(state, { type: "combat-end", heroId: hero.id, outcome, winner: won ? attacker.id : null });
     if (won) {
       editMarks(state, ctx.foe.hex).cleared = true;
+      freelancerWin(state, attacker);
       const azure = ctx.foe.units.some((u) => u.tier === "azure");
       if (hero.kind === "main" && azure) {
         hero.experience = Math.max(hero.experience, 2 * (MAX_LEVEL - 1)); // Level VII at once (p. 44)
