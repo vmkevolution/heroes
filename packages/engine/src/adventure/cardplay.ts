@@ -10,6 +10,7 @@ import { getSpell } from "@heroes/data";
 import { spellDiscards, spellPowerModifier, SPELL_TARGETING } from "../combat/spells.ts";
 import { cardPower, findSpell, resolveCardFx, type FxEnv } from "./cardfx.ts";
 import { brimstonePower } from "./buildings.ts";
+import { astro, astroHandLimit, astroOnce, astroOptions, astroSchoolPower } from "./astrologers.ts";
 import { fieldAt } from "./engine.ts";
 import { hexDistance, sameHex, type Hex } from "./hex.ts";
 import { categoryOf } from "./locations.ts";
@@ -18,6 +19,8 @@ import type { AdventureAction, AdventureState, CombatContext, Hero, Player, Play
 
 /** Hand Limit from the Level Tracker: 4 → 5 (III) → 6 (V) → 7 (VII) (p. 21). */
 export const handLimit = (level: number) => (level >= 7 ? 7 : level >= 5 ? 6 : level >= 3 ? 5 : 4);
+/** The Hand Limit with the Astrologers' changes (Profuse Growth, Restart). */
+export const handLimitOf = (state: AdventureState, p: Player) => astroHandLimit(state, handLimit(playerLevel(state, p.id)));
 /** Expert Effects per Round: one more at Levels II, IV and VI (p. 21). */
 export const expertLimit = (level: number) => (level >= 6 ? 3 : level >= 4 ? 2 : level >= 2 ? 1 : 0);
 /** Levels that Search (2) the Ability Deck, and the ones that give Specialty IV and VI (p. 21). */
@@ -117,7 +120,7 @@ export function flushQueue(state: AdventureState) {
     switch (task.kind) {
       case "refresh":
         if (p.hand.length === 0) {
-          drawCards(state, p, handLimit(playerLevel(state, p.id)));
+          drawCards(state, p, handLimitOf(state, p));
           continue;
         }
         state.phase = { type: "refresh", player: p.id };
@@ -127,8 +130,9 @@ export function flushQueue(state: AdventureState) {
         break;
       case "choice": {
         const hero = mainHero(state, p.id);
-        if (!hero || task.options.length === 0) continue;
-        state.phase = { type: "choice", choice: { kind: "options", heroId: hero.id, source: task.source, options: task.options } };
+        const options = task.astro ? astroOptions(state, p, task) : task.options;
+        if (!hero || options.length === 0) continue;
+        state.phase = { type: "choice", choice: { kind: "options", heroId: hero.id, source: task.source, options } };
         break;
       }
     }
@@ -143,6 +147,7 @@ function startSearch(state: AdventureState, p: Player, deck: DeckName, n: number
     findSpell(state, p, (c) => getSpell(c.slice("spell:".length)).school === basic[1]);
     return;
   }
+  if (deck === "spell" && astro(state, "spells")) n = Math.max(n, 4); // Astrologers: Search (4) the Spell deck
   tidyPile(state, deck);
   const pile = state.decks[deck];
   if (pile.deck.length === 0 && pile.discard.length === 0) return;
@@ -156,7 +161,7 @@ export function applyRefresh(state: AdventureState, discard: number[]) {
   const ph = state.phase;
   if (ph.type !== "refresh") throw new IllegalAction("no hand to refresh");
   const p = getPlayer(state, ph.player);
-  const limit = handLimit(playerLevel(state, p.id));
+  const limit = handLimitOf(state, p);
   const idx = [...new Set(discard)].sort((a, b) => b - a);
   if (idx.some((i) => i < 0 || i >= p.hand.length)) throw new IllegalAction("no such card in hand");
   if (p.hand.length - idx.length > limit) throw new IllegalAction(`discard down to your Hand Limit of ${limit} (p. 17)`);
@@ -351,6 +356,9 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
       if (activation) s0.activation = activation;
     }
     if (a.brimstone) power += brimstonePower(p); // Inferno: one faction cube for +1 Power
+    // Astrologers: Blue Sky, Scorched Ground; Grim Warlock gives the first Spell of each Turn +1 Power.
+    power += astroSchoolPower(state, school);
+    if (astro(state, "grim_warlock") && astroOnce(state, `grim:${p.id}:${state.round}:${state.current}`)) power += 1;
     // Orbs double the Power paid for their School; Tomes cast one Spell of theirs without paying.
     if (school && p.cardFx?.doubleSchool?.includes(school)) power *= 2;
     const free = !!school && !!p.cardFx?.freeSchool?.includes(school);
@@ -385,6 +393,8 @@ export function playCard(state: AdventureState, a: Extract<AdventureAction, { ty
   if (opt.timing.includes("permanent")) {
     if (p.permanent) discardCard(p, p.permanent);
     p.permanent = card;
+  } else if (info.kind === "spell" && astro(state, "crazy_wizard") && astroOnce(state, `crazy:${p.id}`)) {
+    p.hand.push(card); // Crazy Wizard: each player's first Spell goes back to the hand
   } else {
     discardCard(p, card);
   }

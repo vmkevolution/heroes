@@ -769,7 +769,7 @@ function PhaseBox({
     return (
       <div className="panel phase choice">
         <h3>
-          {player.name} · {t.cards.sources[c.source] ?? a.loc(c.source)}
+          {player.name} · {t.cards.sources[c.source] ?? (c.source.startsWith("astro:") ? a.ev.astrologers(astrologers.find((x) => x.id === c.source.slice(6))?.name ?? c.source) : a.loc(c.source))}
         </h3>
         <div className="op-list">
           {c.options.map((op, i) => (

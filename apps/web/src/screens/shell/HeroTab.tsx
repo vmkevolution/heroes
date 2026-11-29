@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { getHero as heroCard, getVariant } from "@heroes/data";
-import { cardInfo, handLimit, heroLevel, playerLevel, totalMp, type AdventureAction, type AdventureState, type Player } from "@heroes/engine";
+import { astroHandLimit, cardInfo, handLimit, heroLevel, playerLevel, totalMp, type AdventureAction, type AdventureState, type Player } from "@heroes/engine";
 import { useI18n } from "../../i18n.tsx";
 import { assetImage, cardArt, cardImage, unitName } from "../../cards.ts";
 import { HandPanel, ManualPanel } from "../CardsPanels.tsx";
@@ -123,7 +123,7 @@ export function HeroTab({
           </div>
           <div>
             <span className="lbl">{s.handLimit}</span>
-            <b>{handLimit(level)}</b>
+            <b>{astroHandLimit(state, handLimit(level))}</b>
           </div>
         </div>
         {main && main.kind === "main" && <p className="small muted">{a.xp} : {main.experience}</p>}

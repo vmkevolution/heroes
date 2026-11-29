@@ -161,12 +161,16 @@ export type Op =
   | { op: "resource-dice"; n: number; chooseOne: boolean }
   | { op: "minor-artifact" }
   | { op: "trade" }
-  | { op: "reinforce"; armyIndex: number; cost: number }
+  | { op: "reinforce"; armyIndex: number; cost: number; price?: Partial<Resources> }
   | { op: "seq"; ops: Op[] }
   | { op: "take"; card: string; from: "artifact-discard" | "own-discard" | "ability-deck"; cost?: number }
   | { op: "discard-top"; deck: DeckName }
   | { op: "remove"; handIndex: number; then?: "gold" | "experience" | "search-own-deck" | "market" | Op }
-  | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; cost?: number }
+  | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; replaceDiscardIndex?: number; cost?: number }
+  /** Remove a card from the Discard Pile (Plane Between Planes). */
+  | { op: "remove-discard"; index: number }
+  /** Terrible Plague: a Pack unit flips to its Few side. */
+  | { op: "flip-few"; armyIndex: number }
   /** Tavern (p. 79): the chosen enemy discards a random card from their hand. */
   | { op: "enemy-discard"; player: PlayerId }
   /** Discard this card from hand (Charm of Mana, Shackles of War). */
@@ -243,7 +247,8 @@ export type NeutralDecks = Record<string, { deck: string[]; discard: string[] }>
 export type Task =
   | { kind: "search"; player: PlayerId; deck: DeckName; n: number; source: string; fromDiscard?: boolean }
   | { kind: "refresh"; player: PlayerId }
-  | { kind: "choice"; player: PlayerId; source: string; options: Op[] };
+  /** `astro`: options built when the choice comes up (Astrologers Proclaim cards, adventure/astrologers.ts). */
+  | { kind: "choice"; player: PlayerId; source: string; options: Op[]; astro?: string };
 
 export interface AdventureState {
   /** Map layout id. */
@@ -263,9 +268,10 @@ export interface AdventureState {
   /** Ability, Artifact and Spell Decks with their Discard Piles (p. 13). */
   decks: Record<DeckName, Pile>;
   queue: Task[];
-  astrologers: { deck: string[]; current: string | null; drawn: number };
-  /** Lasting effects of the current Astrologers Proclaim card. */
-  effects: { extraMp: number; nextIncome: Partial<Resources> };
+  /** `round`: the Round the current card was drawn ("during this round" effects). */
+  astrologers: { deck: string[]; current: string | null; drawn: number; round?: number };
+  /** Lasting effects of the current Astrologers Proclaim card; `used` marks once-only uses of it. */
+  effects: { extraMp: number; nextIncome: Partial<Resources>; used?: string[] };
   /** A victory condition was met: the game ends at the end of this Round (p. 11). */
   victoryPending: PlayerId[];
   /** Who the engine plays: Neutral Units (p. 48) and computer-controlled players. */

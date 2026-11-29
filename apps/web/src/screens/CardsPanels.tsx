@@ -7,6 +7,7 @@ import {
   canUseSpellBook,
   cardInfo,
   expertLimit,
+  astroHandLimit,
   handLimit,
   HIRE_COST,
   hireSpots,
@@ -169,7 +170,7 @@ export function HandPanel({
       <h3>
         {title ?? c.handOf(player.name)}{" "}
         <span className="muted small">
-          · {c.handLimit(handLimit(level))} · {c.experts(player.expertUsed, expertLimit(level))}
+          · {c.handLimit(astroHandLimit(state, handLimit(level)))} · {c.experts(player.expertUsed, expertLimit(level))}
         </span>
       </h3>
       <p className="muted small">{c.deckCount(player.deck.length, player.hand.length, player.discard.length)}</p>
@@ -505,7 +506,7 @@ export function RefreshBox({ state, act }: { state: AdventureState; act: (a: Adv
   const [discard, setDiscard] = useState<number[]>([]);
   if (ph.type !== "refresh") return null;
   const p = state.players.find((x) => x.id === ph.player)!;
-  const limit = handLimit(playerLevel(state, p.id));
+  const limit = astroHandLimit(state, handLimit(playerLevel(state, p.id)));
   const tooMany = p.hand.length - discard.length > limit;
   return (
     <div className="panel phase">
@@ -599,7 +600,7 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
       return c.opTrade;
     case "reinforce": {
       const u = player.army[op.armyIndex];
-      return c.opReinforce(u ? unitName(u.unitId) : "?", gold(op.cost));
+      return c.opReinforce(u ? unitName(u.unitId) : "?", op.price ? resText(op.price) : gold(op.cost));
     }
     case "take":
       return (
@@ -628,7 +629,8 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
     }
     case "stat": {
       const name = `${op.empowered ? "★ " : ""}${cardInfo(`stat:${op.stat}`).name}`;
-      const replaced = op.replaceHandIndex !== undefined ? player.hand[op.replaceHandIndex] : undefined;
+      const replaced =
+        op.replaceHandIndex !== undefined ? player.hand[op.replaceHandIndex] : op.replaceDiscardIndex !== undefined ? player.discard[op.replaceDiscardIndex] : undefined;
       return c.opStat(name, replaced ? cardInfo(replaced).name : "", gold(op.cost));
     }
     case "seq":
@@ -639,6 +641,12 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
       return c.opDiscardCard(player.hand[op.handIndex] ? cardInfo(player.hand[op.handIndex]!).name : "?");
     case "thieves":
       return c.opThieves(op.fromTop + 1);
+    case "remove-discard":
+      return c.opRemoveDiscard(player.discard[op.index] ? cardInfo(player.discard[op.index]!).name : "?");
+    case "flip-few": {
+      const u = player.army[op.armyIndex];
+      return c.opFlipFew(u ? unitName(u.unitId) : "?");
+    }
   }
 }
 

@@ -26,13 +26,13 @@ export {
   sidePlayer,
   tileHexes,
   totalMp,
-  AUTOMATED_ASTROLOGERS,
   canReinforceAtSettlement,
   sharesField,
   siegeDefenses,
   type FieldInfo,
 } from "./adventure/engine.ts";
 export * from "./adventure/cards.ts";
+export { AUTOMATED_ASTROLOGERS, astroHandLimit } from "./adventure/astrologers.ts";
 export { SPECIAL_USES } from "./adventure/buildings.ts";
 export { CARD_EFFECTS, cardNeeds, cardPower, type CardFx, type CardNeeds } from "./adventure/cardfx.ts";
 export {

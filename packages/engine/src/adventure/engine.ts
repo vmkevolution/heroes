@@ -7,7 +7,7 @@
  */
 import { FACTIONS, getArtifact, getTile, getVariant, units, type Faction, type Resource } from "@heroes/data";
 import { nextInt, rollAttackDie, type RngState } from "../rng.ts";
-import { applyCombatAction, createCombat, IllegalAction } from "../combat/engine.ts";
+import { applyCombatAction, createCombat, IllegalAction, statsOf } from "../combat/engine.ts";
 import { placeInLines, placeNeutrals } from "../combat/setup.ts";
 import type { CombatState, Side } from "../combat/types.ts";
 import { rollResourceDie, rollTreasureDie, shuffle } from "./dice.ts";
@@ -45,6 +45,7 @@ import { runAutomation } from "./bot.ts";
 import { aiReactionBonus, isAiHero, resetAiDecks, resolveAiCard } from "./aihero.ts";
 import { build, cityHallOptions, cityHallRound, hireHero, recruit, refreshTowns, spellBook, trade } from "./town.ts";
 import { freelancerWin, specialRoundEffects, useSpecial } from "./buildings.ts";
+import { astro, astroOnce, astroThisRound, drawAstrologers } from "./astrologers.ts";
 import {
   changeMorale,
   changeProduction,
@@ -136,6 +137,7 @@ export function legalMoves(state: AdventureState, heroId: string): Hex[] {
     // Allied Heroes move through each other but cannot stop on the same Field (p. 17): only with an MP left to move on.
     if (other && other.owner === hero.owner && (totalMp(hero) < 2 || sharesField(state, hero))) return false;
     if (other && info.field.location === "sanctuary") return false; // p. 78
+    if (other && other.owner !== hero.owner && astroThisRound(state, "sanctuary")) return false; // Astrologers: no Hero attacks
     return true;
   });
 }
@@ -659,6 +661,7 @@ function resolveOp(state: AdventureState, hero: Hero, op: Op) {
       const u = p.army[op.armyIndex];
       if (!u || u.variant !== "few") throw new IllegalAction("pick a Few unit");
       if (op.cost) pay(state, p, { gold: op.cost });
+      if (op.price) pay(state, p, op.price); // Isra's Friends: half the cost
       u.variant = "pack";
       log(state, { type: "recruit", player: p.id, unitId: u.unitId, variant: "pack" });
       return;
@@ -724,10 +727,31 @@ function resolveOp(state: AdventureState, hero: Hero, op: Op) {
     case "stat": {
       if (op.cost) pay(state, p, { gold: op.cost });
       if (op.replaceHandIndex !== undefined) removeFromHand(state, p, op.replaceHandIndex);
+      if (op.replaceDiscardIndex !== undefined) removeFromDiscard(state, p, op.replaceDiscardIndex);
       gainCard(state, p, `${op.empowered ? "stat+" : "stat"}:${op.stat}`, "location");
       return;
     }
+    case "remove-discard": {
+      const card = p.discard[op.index];
+      if (!card || !isRemovable(p, card)) throw new IllegalAction("this card cannot be removed");
+      removeFromDiscard(state, p, op.index);
+      return;
+    }
+    case "flip-few": {
+      const u = p.army[op.armyIndex];
+      if (!u || u.variant !== "pack") throw new IllegalAction("pick a Pack unit");
+      u.variant = "few";
+      return;
+    }
   }
+}
+
+function removeFromDiscard(state: AdventureState, p: Player, index: number) {
+  const card = p.discard[index];
+  if (!card) throw new IllegalAction("no such card in the Discard Pile");
+  p.discard.splice(index, 1);
+  (p.removed ??= []).push(card);
+  log(state, { type: "remove-card", player: p.id, card });
 }
 
 function cardInfoLevel(card: string): string | null {
@@ -884,44 +908,6 @@ function startRound(state: AdventureState) {
   log(state, { type: "turn-start", player: currentPlayer(state).id });
   state.queue.push({ kind: "refresh", player: currentPlayer(state).id });
 }
-
-/** Astrologers Proclaim (p. 15). Effects that only touch the map are applied; the rest are shown to players. */
-function drawAstrologers(state: AdventureState) {
-  const a = state.astrologers;
-  state.effects.extraMp = 0;
-  for (;;) {
-    if (a.deck.length === 0) return;
-    const card = a.deck.shift()!;
-    if (card === "friendly_beaver" && a.drawn === 0) {
-      a.deck.push(card); // "If you draw this card on the first Astrologers' round, discard it and draw another."
-      continue;
-    }
-    a.drawn += 1;
-    a.current = card;
-    log(state, { type: "astrologers", card });
-    switch (card) {
-      case "battalions_stallion":
-        state.effects.extraMp = 1;
-        break;
-      case "fancy_pixie":
-        for (const p of state.players) changeMorale(state, p, +1);
-        break;
-      case "friendly_beaver":
-        for (const m of Object.values(state.marks)) m.blackCube = false;
-        break;
-      case "gold_dragon":
-        state.effects.nextIncome.gold = (state.effects.nextIncome.gold ?? 0) + 5;
-        break;
-      case "greedy_dragon":
-        state.effects.nextIncome.valuables = (state.effects.nextIncome.valuables ?? 0) - 1;
-        break;
-    }
-    return;
-  }
-}
-
-/** Astrologers Proclaim cards the engine resolves by itself. */
-export const AUTOMATED_ASTROLOGERS = new Set(["battalions_stallion", "fancy_pixie", "friendly_beaver", "gold_dragon", "greedy_dragon", "dead_silence"]);
 
 function gameOver(state: AdventureState, winners: PlayerId[], reason: "victory" | "elimination" | "time") {
   state.phase = { type: "over", winners, reason };
@@ -1566,6 +1552,10 @@ function setupSide(
     // Players may play cards before each attack (p. 43); sides that cannot are passed automatically.
     options: { neutralSide: ctx.foe.kind === "neutral" ? "defender" : null, reactions: true },
   });
+  // Crag Hack (Astrologers): ground units gain +1 Attack in the first Combat of the Round.
+  if (astroThisRound(state, "crag_hack") && astroOnce(state, "crag_hack")) {
+    for (const u of combat.units) if (statsOf(u).type === "ground") u.buffs = { ...u.buffs, attack: (u.buffs?.attack ?? 0) + 1 };
+  }
   state.phase = { type: "combat", context: ctx, combat };
   if (combat.phase.type === "over") finishCombat(state, ctx, combat);
   autoPass(state);
@@ -1614,6 +1604,14 @@ function finishCombat(state: AdventureState, ctx: CombatContext, combat: CombatS
   updateArmy(state, ctx, combat, "defender");
   discardNeutrals(state, ctx.foe);
   state.phase = { type: "turn" };
+  // Pirates (Astrologers): the winner of a Combat (not a Quick Combat) gains a Resource die.
+  const winner = over.winner ? sidePlayer(state, ctx, over.winner) : null;
+  if (winner && astro(state, "pirates") && !isAiHero(state, winner)) {
+    const [face, rng] = rollResourceDie(state.rng);
+    state.rng = rng;
+    log(state, { type: "dice", die: "resource", faces: [face] });
+    gain(state, winner, { [face.resource]: face.amount });
+  }
 
   if (ctx.foe.kind === "neutral") {
     const won = over.winner === "attacker";

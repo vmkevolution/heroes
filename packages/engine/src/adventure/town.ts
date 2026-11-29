@@ -1,6 +1,7 @@
 /**
  * Town Actions (p. 18), the Town Board (p. 30), recruiting (p. 36) and trading (p. 52).
  */
+import { astroThisRound } from "./astrologers.ts";
 import { getTown, getVariant, units, type BuildingSlot, type Faction, type Resource, type Tier } from "@heroes/data";
 import { IllegalAction } from "../combat/engine.ts";
 import { queueFirst } from "./cardplay.ts";
@@ -175,6 +176,7 @@ export function hireHero(state: AdventureState, at: Hex, player?: PlayerId) {
 }
 
 export function canUseSpellBook(state: AdventureState, p: Player): boolean {
+  if (astroThisRound(state, "mages")) return !p.town.used.spellBook; // Astrologers: free, no Mage Guild needed
   return p.town.buildings.includes("mage_guild") && !p.town.used.spellBook && p.town.mageGuildRound !== state.round;
 }
 
@@ -185,7 +187,7 @@ export function spellBook(state: AdventureState, player?: PlayerId) {
   // Wisdom: the Spell Book costs 2 gold less and Searches more.
   const wisdom = p.cardFx?.wisdom;
   if (wisdom) p.cardFx!.wisdom = undefined;
-  pay(state, p, { gold: Math.max(0, getTown(p.faction).spellBookCost - (wisdom?.discount ?? 0)) });
+  if (!astroThisRound(state, "mages")) pay(state, p, { gold: Math.max(0, getTown(p.faction).spellBookCost - (wisdom?.discount ?? 0)) });
   p.town.used.spellBook = true;
   queueFirst(state, { kind: "search", player: p.id, deck: "spell", n: wisdom?.search ?? 2, source: "spell_book" });
 }
