@@ -1610,3 +1610,248 @@ table.income i,
     transition: none !important;
   }
 }
+
+/* ---------- Phones and small tablets ---------- */
+/* Portrait phones: the game board needs landscape. Menus and setup still work upright. */
+.rotate-hint {
+  display: none;
+}
+@media (orientation: portrait) and (max-width: 600px) {
+  body:has(.shell) .rotate-hint {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 24px;
+    text-align: center;
+    background: #14100c;
+    color: #f1e8d8;
+    font-size: 18px;
+  }
+  .rotate-hint span {
+    font-size: 64px;
+    color: #e0b252;
+    display: inline-block;
+    transform: rotate(90deg);
+  }
+}
+
+/* Landscape phones: every bar shrinks so the map keeps most of the screen. */
+@media (max-height: 560px) {
+  .shell {
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  }
+  .shell .kbd {
+    display: none;
+  }
+  .shell-top {
+    height: 40px;
+    gap: 4px;
+    padding: 0 6px;
+  }
+  .shell-logo {
+    display: none;
+  }
+  .shell-tab {
+    padding: 0 9px;
+    font-size: 12.5px;
+    white-space: nowrap;
+  }
+  .shell-res {
+    gap: 10px;
+    padding: 0 8px;
+    font-size: 13px;
+  }
+  .shell-res small {
+    display: none;
+  }
+  .shell-players {
+    max-width: 220px;
+    overflow: hidden;
+  }
+  .shell-player {
+    font-size: 11px;
+    padding: 2px 7px;
+    white-space: nowrap;
+  }
+  .shell-round {
+    height: 28px;
+    gap: 8px;
+    padding: 0 8px;
+    font-size: 11.5px;
+    overflow-x: auto;
+  }
+  .shell-round .step.now {
+    padding: 1px 8px;
+  }
+  .shell-rail {
+    width: 210px;
+    padding: 6px;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .todo-item {
+    font-size: 12px;
+    padding: 5px 2px;
+  }
+  .map-tools {
+    left: 6px;
+    bottom: 6px;
+    gap: 4px;
+  }
+  .map-tools .btn {
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+  .shell-bottom {
+    height: 92px;
+  }
+  .bb-hero {
+    width: 200px;
+    gap: 6px;
+    padding: 6px;
+  }
+  .bb-hero h3,
+  .bb-hero strong {
+    font-size: 13px;
+  }
+  .bb-portrait {
+    width: 48px;
+    height: 68px;
+    border-radius: 24px 24px 6px 6px;
+  }
+  .bb-portrait img {
+    left: -16px;
+    top: -3px;
+    width: 174px;
+    height: 124px;
+  }
+  .mp-pips {
+    margin: 2px 0;
+  }
+  .mp-pips i {
+    width: 9px;
+    height: 9px;
+  }
+  .bb-army img {
+    width: 26px;
+    height: 36px;
+  }
+  .bb-hand {
+    padding: 4px 6px;
+  }
+  .bb-hand-head {
+    font-size: 11px;
+  }
+  .bb-fan {
+    height: 86px;
+    bottom: 3px;
+  }
+  .fan-card {
+    width: 56px;
+    height: 78px;
+    margin: 0 -5px;
+    border-radius: 5px;
+  }
+  .fan-card:hover {
+    transform: translateY(-30px) scale(1.5) !important;
+  }
+  .bb-hero {
+    width: 180px;
+  }
+  .bb-right {
+    width: 240px;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 6px;
+  }
+  .bb-right .end-turn {
+    flex: 1;
+  }
+  .bb-piles {
+    gap: 6px;
+  }
+  .pile {
+    font-size: 10.5px;
+  }
+  .pile-card {
+    width: 26px;
+    height: 36px;
+  }
+  .end-turn {
+    min-height: 34px;
+    font-size: 13px;
+    padding: 4px 8px;
+  }
+  .shell-page {
+    padding: 8px;
+  }
+  /* Town and Hero tabs: the bottom bar keeps only the piles and End Turn. */
+  .shell:not(.tab-map) .shell-bottom {
+    height: 50px;
+    justify-content: flex-end;
+  }
+  .shell:not(.tab-map) .bb-hero,
+  .shell:not(.tab-map) .bb-hand {
+    display: none;
+  }
+  .shell:not(.tab-map) .pile-card {
+    display: none;
+  }
+  .hero-sheet {
+    width: 200px;
+  }
+  .shell-modal-box {
+    max-height: calc(100vh - 24px);
+    overflow-y: auto;
+  }
+  .combat-body {
+    flex-direction: row;
+  }
+  .combat-board {
+    min-height: 0;
+  }
+  .combat-side {
+    width: 210px;
+    padding: 6px;
+    gap: 6px;
+    font-size: 12.5px;
+  }
+  .unit-card {
+    padding: 6px;
+  }
+  .combat-foot {
+    height: 92px;
+    flex-wrap: nowrap;
+    gap: 6px;
+    padding: 4px 6px;
+  }
+  .combat-foot-head {
+    width: 130px;
+    font-size: 12px;
+  }
+  .combat-hero {
+    padding: 4px 8px;
+    gap: 6px;
+  }
+  .ini-strip {
+    gap: 4px;
+  }
+}
+
+/* Touch screens: no hover, so taps must be big enough. */
+@media (pointer: coarse) {
+  .shell .btn,
+  .shell-tab,
+  .todo-item {
+    min-height: 32px;
+  }
+  .fan-card:hover {
+    transform: none !important;
+  }
+}

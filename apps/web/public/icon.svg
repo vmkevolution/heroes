@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2a1f14"/>
+      <stop offset="1" stop-color="#120d08"/>
+    </linearGradient>
+    <linearGradient id="gold" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6d47e"/>
+      <stop offset="1" stop-color="#b9812f"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- Shield -->
+  <path d="M256 92 L384 138 L376 268 C368 344 318 398 256 426 C194 398 144 344 136 268 L128 138 Z" fill="#5a1f1a" stroke="url(#gold)" stroke-width="16" stroke-linejoin="round"/>
+  <!-- Crossed swords -->
+  <g stroke="url(#gold)" stroke-width="14" stroke-linecap="round">
+    <line x1="186" y1="182" x2="326" y2="342"/>
+    <line x1="326" y1="182" x2="186" y2="342"/>
+  </g>
+  <g fill="url(#gold)">
+    <rect x="166" y="320" width="40" height="12" rx="6" transform="rotate(-48 186 326)"/>
+    <rect x="306" y="320" width="40" height="12" rx="6" transform="rotate(48 326 326)"/>
+  </g>
+  <!-- Crown -->
+  <path d="M206 120 L222 70 L242 104 L256 56 L270 104 L290 70 L306 120 Z" fill="url(#gold)" stroke="#7a521c" stroke-width="4" stroke-linejoin="round"/>
+</svg>

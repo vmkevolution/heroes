@@ -274,7 +274,7 @@ export function AdventureScreen({
   const showPhase = ph.type !== "turn";
 
   return (
-    <div className="shell">
+    <div className={`shell tab-${tab}`}>
       <header className="shell-top">
         <div className="shell-logo">HEROES</div>
         <nav className="shell-tabs" aria-label={s.menuTitle}>
