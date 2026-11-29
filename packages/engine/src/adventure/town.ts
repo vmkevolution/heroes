@@ -2,6 +2,7 @@
  * Town Actions (p. 18), the Town Board (p. 30), recruiting (p. 36) and trading (p. 52).
  */
 import { astroThisRound } from "./astrologers.ts";
+import { championsDiscount } from "./unitmap.ts";
 import { getTown, getVariant, units, type BuildingSlot, type Faction, type Resource, type Tier } from "@heroes/data";
 import { IllegalAction } from "../combat/engine.ts";
 import { queueFirst } from "./cardplay.ts";
@@ -133,8 +134,8 @@ export function recruit(state: AdventureState, recruits: string[], reinforce: nu
   for (const i of new Set(reinforce)) {
     if (!canReinforce(p, i)) throw new IllegalAction("reinforcing needs a Citadel and the unit's Dwelling (p. 36)");
     const cost = discounted(costOf(getVariant(p.army[i]!.unitId, "pack").cost));
-    const pub = Math.min(p.cardFx?.reinforceDiscount ?? 0, cost.gold ?? 0);
-    if (pub) p.cardFx!.reinforceDiscount = 0;
+    const pub = Math.min((p.cardFx?.reinforceDiscount ?? 0) + championsDiscount(state, p, p.army[i]!.unitId), cost.gold ?? 0);
+    if (p.cardFx?.reinforceDiscount) p.cardFx.reinforceDiscount = 0;
     recruitPay(state, p, { ...cost, gold: (cost.gold ?? 0) - pub });
     p.army[i]!.variant = "pack";
     log(state, { type: "recruit", player: p.id, unitId: p.army[i]!.unitId, variant: "pack" });

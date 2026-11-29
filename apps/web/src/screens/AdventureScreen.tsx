@@ -1044,7 +1044,7 @@ function AdventureLog({
       case "dice":
         return a.ev.dice(
           e.faces
-            .map((f) => (typeof f === "string" ? f : `${f.amount} ${RES_ICON[f.resource]}`))
+            .map((f) => (typeof f === "string" ? f : typeof f === "number" ? (f > 0 ? "+1" : String(f)) : `${f.amount} ${RES_ICON[f.resource]}`))
             .join(" / "),
         );
       case "not-automated":

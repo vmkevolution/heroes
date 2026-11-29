@@ -52,6 +52,7 @@ export function mayAct(state: AdventureState, action: AdventureAction, seats: re
   switch (action.type) {
     case "play-card":
     case "town-special":
+    case "unit-map":
     case "discard-card":
     case "morale":
     case "adjust":

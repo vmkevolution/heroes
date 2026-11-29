@@ -45,6 +45,7 @@ import { runAutomation } from "./bot.ts";
 import { aiReactionBonus, isAiHero, resetAiDecks, resolveAiCard } from "./aihero.ts";
 import { build, cityHallOptions, cityHallRound, hireHero, recruit, refreshTowns, spellBook, trade } from "./town.ts";
 import { freelancerWin, specialRoundEffects, useSpecial } from "./buildings.ts";
+import { useUnitMap, UNIT_INCOME } from "./unitmap.ts";
 import { astro, astroOnce, astroThisRound, drawAstrologers } from "./astrologers.ts";
 import {
   changeMorale,
@@ -534,6 +535,10 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
     case "build":
       build(state, action.slot, action.player);
       return state;
+    case "unit-map":
+      useUnitMap(state, action);
+      flushQueue(state);
+      return state;
     case "town-special": {
       const out = useSpecial(state, action);
       const cph = state.phase;
@@ -713,6 +718,12 @@ function resolveOp(state: AdventureState, hero: Hero, op: Op) {
       if (at < 0) return;
       const card = deck.splice(at, 1)[0]!;
       (pile ? pile.discard : owner!.discard).push(card);
+      return;
+    }
+    case "to-bottom": {
+      const deck = op.deck === "ability" || op.deck === "artifact" || op.deck === "spell" ? state.decks[op.deck].deck : getPlayer(state, op.deck).deck;
+      const card = deck.pop();
+      if (card) deck.unshift(card);
       return;
     }
     case "discard-card": {
@@ -904,6 +915,8 @@ function startRound(state: AdventureState) {
       for (const e of p.permanent ? cardInfo(p.permanent).options.flatMap((o) => o.effects ?? []) : []) {
         if (e.kind === "card" && e.fx.k === "periodic") gained[e.fx.resource] += 1;
       }
+      // Peasants, Crystal Dragons (map ability): resources each Resource Round.
+      for (const u of p.army) for (const [r, n] of Object.entries(UNIT_INCOME[u.unitId] ?? {}) as [Resource, number][]) gained[r] += n;
       for (const r of Object.keys(gained) as Resource[]) p.resources[r] += gained[r];
       log(state, { type: "income", player: p.id, gained });
     }

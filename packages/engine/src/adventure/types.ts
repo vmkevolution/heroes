@@ -106,6 +106,8 @@ export interface Player {
     logistics?: Hex;
     /** Cove Pub: gold off one Reinforcement this Astrologers' Round. */
     reinforceDiscount?: number;
+    /** Map abilities of units used this Turn (`unitId@round`). */
+    unitUsed?: string[];
   };
 }
 
@@ -176,7 +178,9 @@ export type Op =
   /** Discard this card from hand (Charm of Mana, Shackles of War). */
   | { op: "discard-card"; handIndex: number }
   /** Thieves' Guild: this card of the deck's top 2 goes to its Discard Pile. */
-  | { op: "thieves"; deck: string; fromTop: number };
+  | { op: "thieves"; deck: string; fromTop: number }
+  /** Rogues: the top card of the deck goes to its bottom. */
+  | { op: "to-bottom"; deck: string };
 
 export interface NeutralFoe {
   kind: "neutral";
@@ -299,7 +303,7 @@ export type AdventureEvent =
   | { type: "experience"; heroId: string; amount: number; level: number }
   | { type: "morale"; player: PlayerId; morale: number }
   | { type: "mp"; heroId: string; amount: number }
-  | { type: "dice"; die: "resource" | "treasure"; faces: (ResourceFace | TreasureFace)[] }
+  | { type: "dice"; die: "resource" | "treasure" | "attack"; faces: (ResourceFace | TreasureFace | -1 | 0 | 1)[] }
   | { type: "not-automated"; location: string }
   | { type: "quick-combat"; heroId: string; hex: Hex }
   | { type: "combat-start"; heroId: string; foe: Foe }
@@ -371,6 +375,8 @@ export type AdventureAction =
     }
   /** Discards a card from hand with no effect (cards that tell you to discard, p. 22). */
   | { type: "discard-card"; player: PlayerId; handIndex: number }
+  /** A unit's map ability (:map_effect:) on the player's Turn: Satyrs, Rogues (`deck`), Nomads (`hex`). */
+  | { type: "unit-map"; player: PlayerId; armyIndex: number; deck?: string; hex?: Hex }
   /**
    * Town Actions (p. 18) may be used during any player's Turn, and in reaction to a Combat being
    * announced; `player` is who acts (defaults to the current player).

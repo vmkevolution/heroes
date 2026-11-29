@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { getHero as heroCard, getVariant } from "@heroes/data";
-import { astroHandLimit, cardInfo, handLimit, heroLevel, playerLevel, totalMp, type AdventureAction, type AdventureState, type Player } from "@heroes/engine";
+import { astroHandLimit, cardInfo, currentPlayer, UNIT_MAP_ABILITIES, handLimit, heroLevel, playerLevel, totalMp, type AdventureAction, type AdventureState, type Player } from "@heroes/engine";
 import { useI18n } from "../../i18n.tsx";
 import { assetImage, cardArt, cardImage, unitName } from "../../cards.ts";
-import { HandPanel, ManualPanel } from "../CardsPanels.tsx";
+import { HandPanel, ManualPanel, spellHexes } from "../CardsPanels.tsx";
 
 const BACK = `${import.meta.env.BASE_URL}cards/adventure-back.webp`;
 
@@ -69,6 +69,52 @@ function MoraleUse({ player, act }: { player: Player; act: (a: AdventureAction) 
       >
         {m.cycle}
       </button>
+    </div>
+  );
+}
+
+/** Map abilities of Neutral units in the army (Satyrs, Rogues, Nomads), once per Turn. */
+function UnitMapUse({ state, player, act }: { state: AdventureState; player: Player; act: (a: AdventureAction) => void }) {
+  const { t } = useI18n();
+  const s = t.shell;
+  const [deck, setDeck] = useState("spell");
+  const [hex, setHex] = useState(0);
+  if (state.phase.type !== "turn" || currentPlayer(state).id !== player.id) return null;
+  const units = player.army.map((u, i) => ({ u, i })).filter(({ u }) => (UNIT_MAP_ABILITIES as readonly string[]).includes(u.unitId));
+  if (units.length === 0) return null;
+  const hexes = spellHexes(state, player, "logistics");
+  return (
+    <div className="unit-map">
+      {units.map(({ u, i }) => (
+        <div key={i} className="row small">
+          <strong>{unitName(u.unitId)}</strong>
+          {u.unitId === "rogues" && (
+            <select value={deck} onChange={(e) => setDeck(e.target.value)}>
+              {["ability", "artifact", "spell", player.id].map((d) => (
+                <option key={d} value={d}>
+                  {t.cards.decks[d] ?? s.ownDeck}
+                </option>
+              ))}
+            </select>
+          )}
+          {u.unitId === "nomads" && (
+            <select value={hex} onChange={(e) => setHex(Number(e.target.value))}>
+              {hexes.map((h, k) => (
+                <option key={k} value={k}>
+                  {h.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            className="btn small"
+            disabled={u.unitId === "nomads" && hexes.length === 0}
+            onClick={() => act({ type: "unit-map", player: player.id, armyIndex: i, deck: u.unitId === "rogues" ? deck : undefined, hex: u.unitId === "nomads" ? hexes[hex]?.hex : undefined })}
+          >
+            {s.unitMap[u.unitId as "satyrs"]}
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -139,6 +185,7 @@ export function HeroTab({
             </figure>
           ))}
         </div>
+        {canAct && <UnitMapUse state={state} player={player} act={act} />}
         {player.permanent && (
           <p className="small">
             <span className="muted">{t.cards.permanent} :</span> <strong>{cardInfo(player.permanent).name}</strong>

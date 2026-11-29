@@ -467,7 +467,7 @@ export function CombatBuildings({ state, player, act }: { state: AdventureState;
 }
 
 /** Fields a Map Spell can be cast on: nearby Fields, your Towns, enemy Mines. */
-function spellHexes(state: AdventureState, player: Player, spell: string): { hex: Hex; label: string }[] {
+export function spellHexes(state: AdventureState, player: Player, spell: string): { hex: Hex; label: string }[] {
   const hero = mainHero(state, player.id);
   if (!hero) return [];
   const out: { hex: Hex; label: string }[] = [];
@@ -641,6 +641,8 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
       return c.opDiscardCard(player.hand[op.handIndex] ? cardInfo(player.hand[op.handIndex]!).name : "?");
     case "thieves":
       return c.opThieves(op.fromTop + 1);
+    case "to-bottom":
+      return c.opToBottom;
     case "remove-discard":
       return c.opRemoveDiscard(player.discard[op.index] ? cardInfo(player.discard[op.index]!).name : "?");
     case "flip-few": {
