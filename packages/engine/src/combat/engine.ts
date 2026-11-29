@@ -16,9 +16,13 @@ import {
   isAdjacent,
   isBlocked,
   samePos,
+  wallAt,
 } from "./board.ts";
 import {
+  ARROW_TOWER,
   other,
+  TOWER_POS,
+  WALL_ROW,
   type ActivationResume,
   type CardEffect,
   type CombatAction,
@@ -67,6 +71,9 @@ export function createCombat(setup: CombatSetup): CombatState {
     tie: null,
     log: [],
   };
+  if (setup.siege) {
+    state.walls = [0, 1, 2, 3].map((col) => ({ col, kind: col === setup.siege!.gateCol ? "gate" : "wall", destroyed: false }));
+  }
   for (const side of ["attacker", "defender"] as const) {
     const placements = setup[side];
     if (placements.length > MAX_UNITS) throw new IllegalAction(`${side} places more than ${MAX_UNITS} units`);
@@ -90,8 +97,41 @@ export function createCombat(setup: CombatSetup): CombatState {
       });
     });
   }
+  if (setup.siege?.tower) {
+    state.units.push({
+      uid: `d0-${ARROW_TOWER}`,
+      unitId: ARROW_TOWER,
+      variant: "siege",
+      side: "defender",
+      pos: { ...TOWER_POS },
+      damage: 0,
+      activated: false,
+      retaliated: false,
+      defending: false,
+      paralyzed: false,
+    });
+  }
   if (!checkOver(state)) startRound(state);
   return state;
+}
+
+export const isTower = (u: Pick<CombatUnit, "unitId">) => u.unitId === ARROW_TOWER;
+
+/** Walls or the Gate the active unit could destroy with its attack (p. 46): any it stands next to. */
+export function legalWallTargets(state: CombatState, uid: string): number[] {
+  const ph = state.phase;
+  if (ph.type !== "activation" || ph.uid !== uid || ph.attacked || !state.walls) return [];
+  const u = getUnitByUid(state, uid);
+  if (isTower(u)) return [];
+  if (statsOf(u).type === "ranged" && ph.moved) return [];
+  return state.walls.filter((w) => !w.destroyed && isAdjacent(u.pos, { col: w.col, row: WALL_ROW })).map((w) => w.col);
+}
+
+/** A defending unit on its own side behind a standing Wall or Gate takes 1 less damage from attacks made from the other side (p. 47). */
+export function wallProtects(state: CombatState, attacker: CombatUnit, target: CombatUnit): boolean {
+  if (!state.walls || target.side !== "defender" || isTower(target) || isTower(attacker)) return false;
+  if (target.pos.row <= WALL_ROW || attacker.pos.row > WALL_ROW) return false;
+  return state.walls.some((w) => w.col === target.pos.col && !w.destroyed);
 }
 
 // ---------------------------------------------------------------------------
@@ -108,8 +148,9 @@ export function legalMoves(state: CombatState, uid: string): Pos[] {
   const u = getUnitByUid(state, uid);
   const { type } = statsOf(u);
   if (type !== "ranged" && ph.attacked) return [];
+  if (isTower(u)) return [];
   const range = MOVE_RANGE[type];
-  return type === "flying" ? flyingReach(state, u.pos, range) : groundReach(state, u.pos, range);
+  return type === "flying" ? flyingReach(state, u.pos, range, u.side) : groundReach(state, u.pos, range, u.side);
 }
 
 /** Enemy units the active unit may attack right now. */
@@ -130,12 +171,15 @@ export function legalTargets(state: CombatState, uid: string): string[] {
 export function canDefend(state: CombatState, uid: string): boolean {
   const ph = state.phase;
   if (ph.type !== "activation" || ph.uid !== uid || ph.attacked) return false;
-  return getUnitByUid(state, uid).side !== state.options.neutralSide;
+  const u = getUnitByUid(state, uid);
+  return u.side !== state.options.neutralSide && !isTower(u);
 }
 
 /** Ranged penalty (p. 38): adjacent target, or own Backline into the enemy Backline. */
 export function hasRangedPenalty(state: CombatState, attacker: CombatUnit, target: CombatUnit): boolean {
   if (statsOf(attacker).type !== "ranged") return false;
+  // The Arrow Tower is not affected by anything related to positioning, either way (p. 46).
+  if (isTower(attacker) || isTower(target)) return false;
   if (isAdjacent(attacker.pos, target.pos)) return true;
   return attacker.pos.row === backlineRow(attacker.side) && target.pos.row === backlineRow(target.side);
 }
@@ -185,8 +229,28 @@ export function applyCombatAction(prev: CombatState, action: CombatAction): Comb
       startAttack(state, u.uid, action.targetUid, false, {
         uid: u.uid,
         moved: act.moved,
-        afterAttack: ranged && !act.moved ? "may-move" : "end",
+        afterAttack: ranged && !act.moved && !isTower(u) ? "may-move" : "end",
       });
+      return state;
+    }
+    case "attack-wall": {
+      if (!legalWallTargets(state, action.uid).includes(action.col)) throw new IllegalAction(`${action.uid} cannot reach that Wall`);
+      const u = getUnitByUid(state, action.uid);
+      const act = ph as Extract<typeof ph, { type: "activation" }>;
+      // Always successful: no die, no cards, no abilities (p. 46).
+      const wall = state.walls!.find((w) => w.col === action.col)!;
+      wall.destroyed = true;
+      log(state, { type: "wall-destroyed", uid: u.uid, col: wall.col, kind: wall.kind });
+      if (state.walls!.every((w) => w.destroyed)) {
+        const tower = state.units.find(isTower);
+        if (tower) {
+          state.units = state.units.filter((x) => x !== tower);
+          log(state, { type: "damage", uid: tower.uid, amount: 0, flipped: false, defeated: true });
+        }
+      }
+      if (checkOver(state)) return state;
+      if (statsOf(u).type === "ranged" && !act.moved) state.phase = { type: "activation", uid: u.uid, moved: false, attacked: true };
+      else endActivation(state, u.uid);
       return state;
     }
     case "defend": {
@@ -382,7 +446,7 @@ function resolveAttack(state: CombatState, pending: PendingAttack, then: Activat
   const attackValue = a.attack + dieResult + pending.attackBonus;
   const defenseValue =
     d.defense + pending.defenseBonus + (defenseRoll === 1 ? 1 : 0) + defenseBonusFromAttackRoll(target, dieResult);
-  const damage = Math.max(0, attackValue - defenseValue);
+  const damage = Math.max(0, attackValue - defenseValue - (wallProtects(state, attacker, target) ? 1 : 0));
   log(state, {
     type: "attack",
     attackerUid: attacker.uid,
@@ -446,7 +510,8 @@ function applyDamage(state: CombatState, unit: CombatUnit, amount: number): bool
 
 function checkOver(state: CombatState): boolean {
   if (state.phase.type === "over") return true;
-  const alive = (s: Side) => state.units.some((u) => u.side === s);
+  // The attacker does not need to destroy the Arrow Tower to win (p. 46).
+  const alive = (s: Side) => state.units.some((u) => u.side === s && !isTower(u));
   if (alive("attacker") && alive("defender")) return false;
   const winner: Side | null = alive("attacker") ? "attacker" : alive("defender") ? "defender" : null;
   state.phase = { type: "over", winner, reason: "eliminated" };

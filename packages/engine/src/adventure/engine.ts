@@ -125,15 +125,23 @@ export function legalMoves(state: AdventureState, heroId: string): Hex[] {
   if (state.phase.type !== "turn") return [];
   const hero = getHero(state, heroId);
   if (hero.owner !== currentPlayer(state).id || totalMp(hero) < 1) return [];
+  // Two allied Heroes on one Field: the next MP must move one of them away (p. 17).
+  if (!sharesField(state, hero) && state.heroes.some((h) => h.owner === hero.owner && sharesField(state, h))) return [];
   return hexNeighbors(hero.pos).filter((hex) => {
     const info = fieldAt(state, hex);
     if (!info || !info.tile.faceUp) return false;
     if (categoryOf(info.field.location) === "blocked") return false; // p. 31
     const other = heroAt(state, hex);
-    if (other && other.owner === hero.owner) return false; // allied Heroes cannot share a Field (p. 17)
+    // Allied Heroes move through each other but cannot stop on the same Field (p. 17): only with an MP left to move on.
+    if (other && other.owner === hero.owner && (totalMp(hero) < 2 || sharesField(state, hero))) return false;
     if (other && info.field.location === "sanctuary") return false; // p. 78
     return true;
   });
+}
+
+/** Whether an allied Hero stands on the Hero's Field (moving through, p. 17). */
+export function sharesField(state: AdventureState, hero: Hero): boolean {
+  return state.heroes.some((h) => h !== hero && h.owner === hero.owner && sameHex(h.pos, hero.pos));
 }
 
 /** Face-down tiles next to the Hero that 1 MP would discover (p. 32). */
@@ -173,6 +181,7 @@ export function placementSlots(state: AdventureState, heroId: string): Hex[] {
 export function canRevisit(state: AdventureState, heroId: string): boolean {
   if (state.phase.type !== "turn") return false;
   const hero = getHero(state, heroId);
+  if (sharesField(state, hero)) return false;
   const info = fieldAt(state, hero.pos);
   return (
     hero.owner === currentPlayer(state).id &&
@@ -254,7 +263,8 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       getPlayer(state, hero.owner).trading = false; // trading lasts while the Hero stays at the Trading Post
       hero.pos = { ...action.to };
       log(state, { type: "move", heroId: hero.id, to: hero.pos });
-      enterField(state, hero);
+      // Moving through an allied Hero does not visit their Field (p. 17).
+      if (!sharesField(state, hero)) enterField(state, hero);
       return state;
     }
     case "ai-move": {
@@ -398,7 +408,7 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
     }
     case "combat-setup": {
       if (ph.type !== "combat-setup") throw new IllegalAction("no combat to set up");
-      setupSide(state, ph.context, ph.side, action.picks);
+      setupSide(state, ph.context, ph.side, action.picks, action.gateCol);
       return state;
     }
     case "combat": {
@@ -429,8 +439,22 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
       surrender(state, ph.context, ph.combat, action.side);
       return state;
     }
+    case "yield": {
+      if (ph.type !== "combat-setup" || ph.context.foe.kind !== "hero") throw new IllegalAction("no Combat to avoid");
+      const defHero = getHero(state, ph.context.foe.heroId);
+      if (defHero.kind !== "secondary") throw new IllegalAction("only a Secondary Hero may be defeated instead of fighting (p. 40)");
+      const hero = getHero(state, ph.context.attackerHero);
+      log(state, { type: "combat-end", heroId: hero.id, outcome: "victory", winner: hero.owner });
+      state.phase = { type: "turn" };
+      defeatHero(state, defHero, getPlayer(state, hero.owner));
+      if (!isOver(state)) visit(state, hero);
+      return state;
+    }
     case "end-turn": {
       if (ph.type !== "turn") throw new IllegalAction("finish the current step first");
+      if (state.heroes.some((h) => h.owner === currentPlayer(state).id && sharesField(state, h) && totalMp(h) >= 1)) {
+        throw new IllegalAction("move your Hero off the allied Hero's Field first (p. 17)");
+      }
       endTurn(state);
       return state;
     }
@@ -456,17 +480,32 @@ function apply(state: AdventureState, action: AdventureAction): AdventureState {
     case "discard-card":
       discardFromHand(state, action.player, action.handIndex);
       return state;
+    case "morale": {
+      const p = getPlayer(state, action.player);
+      if (p.morale < 1) throw new IllegalAction("no Positive Morale Token to spend (p. 19)");
+      if (ph.type !== "turn" && ph.type !== "combat" && ph.type !== "combat-setup") throw new IllegalAction("finish the current step first");
+      if (action.use === "draw") drawCards(state, p, 1);
+      else {
+        const idx = [...new Set(action.discard ?? [])].sort((a, b) => b - a);
+        if (idx.length === 0 || idx.some((i) => i < 0 || i >= p.hand.length)) throw new IllegalAction("pick the cards to discard");
+        for (const i of idx) p.discard.push(p.hand.splice(i, 1)[0]!);
+        drawCards(state, p, idx.length);
+      }
+      p.morale = 0;
+      log(state, { type: "morale", player: p.id, morale: 0 });
+      return state;
+    }
     case "build":
-      build(state, action.slot);
+      build(state, action.slot, action.player);
       return state;
     case "recruit":
-      recruit(state, action.recruit, action.reinforce);
+      recruit(state, action.recruit, action.reinforce, action.player);
       return state;
     case "hire-hero":
-      hireHero(state, action.at);
+      hireHero(state, action.at, action.player);
       return state;
     case "spell-book":
-      spellBook(state);
+      spellBook(state, action.player);
       return state;
     case "trade":
       trade(state, action.sell, action.buy, action.times);
@@ -619,6 +658,15 @@ function resolveOp(state: AdventureState, hero: Hero, op: Op) {
       } else if (op.then) resolveOp(state, hero, op.then);
       return;
     }
+    case "enemy-discard": {
+      const enemy = getPlayer(state, op.player);
+      if (enemy.hand.length === 0) return;
+      const [i, rng] = nextInt(state.rng, enemy.hand.length);
+      state.rng = rng;
+      enemy.discard.push(enemy.hand.splice(i, 1)[0]!);
+      log(state, { type: "discard", player: enemy.id, n: 1 });
+      return;
+    }
     case "stat": {
       if (op.cost) pay(state, p, { gold: op.cost });
       if (op.replaceHandIndex !== undefined) removeFromHand(state, p, op.replaceHandIndex);
@@ -639,6 +687,9 @@ function requireTurn(state: AdventureState, hero: Hero, mp: number) {
   if (state.phase.type !== "turn") throw new IllegalAction("finish the current step first");
   if (hero.owner !== currentPlayer(state).id) throw new IllegalAction("not your Turn");
   if (totalMp(hero) < mp) throw new IllegalAction("not enough Movement Points");
+  if (mp > 0 && state.heroes.some((h) => h.owner === hero.owner && sharesField(state, h))) {
+    throw new IllegalAction("first move one Hero off the shared Field (p. 17)");
+  }
 }
 
 /** MP gained by effects is used first: it only lasts this Turn (p. 17). */
@@ -652,6 +703,14 @@ function spendMp(hero: Hero, n: number) {
 
 function endTurn(state: AdventureState) {
   for (const h of state.heroes) if (h.owner === currentPlayer(state).id) h.bonusMp = 0;
+  const ending = currentPlayer(state);
+  if (ending.moraleDiscard) {
+    // The second Negative Morale (p. 19).
+    const n = ending.hand.length;
+    ending.discard.push(...ending.hand.splice(0));
+    ending.moraleDiscard = false;
+    log(state, { type: "discard", player: ending.id, n });
+  }
   currentPlayer(state).trading = false;
   // Next player still in the game, or a new Round.
   for (let i = state.current + 1; i < state.players.length; i++) {
@@ -1035,9 +1094,10 @@ function applyLocation(state: AdventureState, hero: Hero, info: FieldInfo) {
       if (hero.kind === "main") state.phase = { type: "choice", choice: { kind: "tree-of-knowledge", heroId: hero.id } };
       return;
     case "grave":
+      // Rule book p. 82: Search (1) (the wiki says 2; the rule book wins).
       changeMorale(state, player, -1);
       gain(state, player.id, { gold: 3 });
-      search(state, player, "artifact", 2);
+      search(state, player, "artifact", 1);
       return;
     case "warriors_tomb":
       search(state, player, "artifact", 2, 2);
@@ -1181,6 +1241,9 @@ function applyLocation(state: AdventureState, hero: Hero, info: FieldInfo) {
       if (!state.heroes.some((h) => h.owner === player.id && h.kind === "secondary") && player.resources.gold >= SECONDARY_HERO_COST) {
         pay(state, player, { gold: SECONDARY_HERO_COST });
         addSecondaryHero(state, player, hero.pos);
+        // "Then, choose one enemy player to discard 1 random card from their hand" (p. 79).
+        const enemies = state.players.filter((x) => x.id !== player.id && !x.eliminated && !isAiHero(state, x.id) && x.hand.length > 0);
+        offer(state, hero, f.location, enemies.map((x): Op => ({ op: "enemy-discard", player: x.id })), false);
       }
       return;
     case "hill_fort":
@@ -1342,7 +1405,28 @@ function beginCombat(state: AdventureState, hero: Hero, foe: Foe) {
   state.phase = { type: "combat-setup", context: { attackerHero: hero.id, foe, picks: {}, placements: {} }, side: "attacker" };
 }
 
-function setupSide(state: AdventureState, ctx: CombatContext, side: Side, picks: { armyIndex: number; line: "back" | "front" }[]) {
+/**
+ * Walls, Gate and Arrow Tower of a siege (p. 46, 77): a player's own Faction Town with a Citadel
+ * (not a conquered one), or a Random Town (Walls and Gate only).
+ */
+export function siegeDefenses(state: AdventureState, ctx: CombatContext): { tower: boolean } | null {
+  if (ctx.foe.kind === "hero") return null;
+  const info = fieldAt(state, ctx.foe.hex);
+  if (!info) return null;
+  if (ctx.foe.kind === "neutral") return info.field.location === "random_town" ? { tower: false } : null;
+  if (ctx.foe.kind !== "siege" || info.field.location !== "town") return null;
+  const defender = getPlayer(state, ctx.foe.defender);
+  if (info.field.faction !== defender.faction || !defender.town.buildings.includes("citadel")) return null;
+  return { tower: true };
+}
+
+function setupSide(
+  state: AdventureState,
+  ctx: CombatContext,
+  side: Side,
+  picks: { armyIndex: number; line: "back" | "front" }[],
+  gateCol?: number,
+) {
   const owner = sidePlayer(state, ctx, side);
   if (!owner) throw new IllegalAction("Neutral Units are placed automatically");
   const army = getPlayer(state, owner).army;
@@ -1352,6 +1436,10 @@ function setupSide(state: AdventureState, ctx: CombatContext, side: Side, picks:
   for (const p of picks) {
     if (!army[p.armyIndex] || seen.has(p.armyIndex)) throw new IllegalAction("pick each of your units at most once");
     seen.add(p.armyIndex);
+  }
+  if (side === "defender" && gateCol !== undefined) {
+    if (!Number.isInteger(gateCol) || gateCol < 0 || gateCol > 3) throw new IllegalAction("the Gate goes in one of the 4 columns");
+    ctx.gateCol = gateCol;
   }
   ctx.picks[side] = picks.map((p) => p.armyIndex);
   ctx.placements[side] = placeInLines(
@@ -1375,9 +1463,11 @@ function setupSide(state: AdventureState, ctx: CombatContext, side: Side, picks:
   }
   const [seed, rng] = nextInt(state.rng, 2 ** 31);
   state.rng = rng;
+  const walls = siegeDefenses(state, ctx);
   const combat = createCombat({
     attacker: pending.attacker ?? [],
     defender,
+    siege: walls ? { gateCol: ctx.gateCol ?? 1, tower: walls.tower } : undefined,
     rng: { kind: "seeded", seed },
     // Players may play cards before each attack (p. 43); sides that cannot are passed automatically.
     options: { neutralSide: ctx.foe.kind === "neutral" ? "defender" : null, reactions: true },

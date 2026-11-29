@@ -77,6 +77,7 @@ export const cardsFr = {
   opReinforce: (u: string, cost: string) => `Renforcer ${u}${cost ? ` (${cost})` : " gratuitement"}`,
   opTake: (c: string, cost: string) => `Prendre ${c}${cost ? ` (${cost})` : ""}`,
   opDiscardTop: (deck: string) => `Mettre la carte du dessus (${deck}) à la défausse`,
+  opEnemyDiscard: (n: string) => `Le joueur ${n} défausse une carte au hasard`,
   opRemove: (c: string, then: string) => `Retirer ${c} du jeu${then ? ` → ${then}` : ""}`,
   opRemoveGold: "1 or",
   opRemoveXp: "1 expérience",
@@ -125,6 +126,7 @@ export const cardsFr = {
   ev: {
     levelUp: (p: string, l: number) => `${p} passe au niveau ${l}`,
     draw: (p: string, n: number) => `${p} pioche ${n} carte(s)`,
+    discard: (p: string, n: number) => `${p} défausse ${n} carte(s)`,
     gainCard: (p: string, c: string) => `${p} obtient ${c}`,
     removeCard: (p: string, c: string) => `${p} retire ${c} du jeu`,
     playCard: (p: string, c: string, auto: boolean) => `${p} joue ${c}${auto ? "" : " (effet à appliquer à la main)"}`,
@@ -203,6 +205,7 @@ export const cardsEn: typeof cardsFr = {
   opReinforce: (u, cost) => `Reinforce ${u}${cost ? ` (${cost})` : " for free"}`,
   opTake: (c, cost) => `Take ${c}${cost ? ` (${cost})` : ""}`,
   opDiscardTop: (deck) => `Discard the top ${deck} card`,
+  opEnemyDiscard: (n) => `Player ${n} discards a random card`,
   opRemove: (c, then) => `Remove ${c}${then ? ` → ${then}` : ""}`,
   opRemoveGold: "1 gold",
   opRemoveXp: "1 Experience",
@@ -254,6 +257,7 @@ export const cardsEn: typeof cardsFr = {
   ev: {
     levelUp: (p, l) => `${p} reaches Level ${l}`,
     draw: (p, n) => `${p} draws ${n} card(s)`,
+    discard: (p, n) => `${p} discards ${n} card(s)`,
     gainCard: (p, c) => `${p} gains ${c}`,
     removeCard: (p, c) => `${p} removes ${c}`,
     playCard: (p, c, auto) => `${p} plays ${c}${auto ? "" : " (resolve by hand)"}`,

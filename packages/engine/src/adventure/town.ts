@@ -43,6 +43,24 @@ function requireOwnTurn(state: AdventureState): Player {
   return currentPlayer(state);
 }
 
+/**
+ * Whether `player` may use a Town Action now (p. 18): during any player's Turn, or when a Combat
+ * has just been announced and nobody has placed units yet; never during Combat or another step.
+ */
+export function canUseTownActions(state: AdventureState, player: PlayerId): boolean {
+  const p = state.players.find((x) => x.id === player);
+  if (!p || p.eliminated || state.ai.heroes[player]) return false;
+  const ph = state.phase;
+  if (ph.type === "turn") return true;
+  return ph.type === "combat-setup" && ph.side === "attacker" && Object.keys(ph.context.placements).length === 0;
+}
+
+function townActor(state: AdventureState, player: PlayerId | undefined): Player {
+  const id = player ?? currentPlayer(state).id;
+  if (!canUseTownActions(state, id)) throw new IllegalAction("Town Actions wait for the current step to end (p. 18)");
+  return state.players.find((x) => x.id === id)!;
+}
+
 export function canAfford(p: Player, cost: Partial<Resources>): boolean {
   return (Object.entries(cost) as [Resource, number][]).every(([r, n]) => p.resources[r] >= n);
 }
@@ -59,8 +77,8 @@ export function buildable(p: Player): BuildingSlot[] {
     });
 }
 
-export function build(state: AdventureState, slot: BuildingSlot) {
-  const p = requireOwnTurn(state);
+export function build(state: AdventureState, slot: BuildingSlot, player?: PlayerId) {
+  const p = townActor(state, player);
   if (!buildable(p).includes(slot)) throw new IllegalAction("you cannot Build that now (p. 30)");
   const b = getTown(p.faction).buildings.find((x) => x.slot === slot)!;
   pay(state, p, costOf(b.cost));
@@ -101,8 +119,8 @@ export function canReinforce(p: Player, armyIndex: number): boolean {
 }
 
 /** One use of the Population Token: recruit and reinforce as many units as you can pay for (p. 36). */
-export function recruit(state: AdventureState, recruits: string[], reinforce: number[]) {
-  const p = requireOwnTurn(state);
+export function recruit(state: AdventureState, recruits: string[], reinforce: number[], player?: PlayerId) {
+  const p = townActor(state, player);
   if (p.town.used.population) throw new IllegalAction("the Population Token is already used this Round");
   if (recruits.length + reinforce.length === 0) throw new IllegalAction("nothing to recruit");
   for (const i of new Set(reinforce)) {
@@ -135,8 +153,8 @@ export function hireSpots(state: AdventureState, player: PlayerId): Hex[] {
     .filter((hex) => !state.heroes.some((h) => sameHex(h.pos, hex)));
 }
 
-export function hireHero(state: AdventureState, at: Hex) {
-  const p = requireOwnTurn(state);
+export function hireHero(state: AdventureState, at: Hex, player?: PlayerId) {
+  const p = townActor(state, player);
   if (p.town.used.population) throw new IllegalAction("the Population Token is already used this Round");
   if (state.heroes.some((h) => h.owner === p.id && h.kind === "secondary")) throw new IllegalAction("you already have a Secondary Hero");
   if (!hireSpots(state, p.id).some((h) => sameHex(h, at))) throw new IllegalAction("place the Hero in a Town or Settlement you control");
@@ -152,8 +170,8 @@ export function canUseSpellBook(state: AdventureState, p: Player): boolean {
 }
 
 /** Spell Book Token: pay the Mage Guild price to Search (2) the Spell Deck (p. 18, 30). */
-export function spellBook(state: AdventureState) {
-  const p = requireOwnTurn(state);
+export function spellBook(state: AdventureState, player?: PlayerId) {
+  const p = townActor(state, player);
   if (!canUseSpellBook(state, p)) throw new IllegalAction("the Spell Book needs a Mage Guild built in an earlier Round (p. 18)");
   pay(state, p, { gold: getTown(p.faction).spellBookCost });
   p.town.used.spellBook = true;

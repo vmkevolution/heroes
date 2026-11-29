@@ -37,6 +37,17 @@ export interface CombatUnit {
 
 export type BuffStat = "attack" | "defense" | "hp" | "initiative";
 
+/** Siege Combat (p. 46): 3 Walls and 1 Gate across the middle row. */
+export const WALL_ROW = 2;
+export interface SiegeWall {
+  col: number;
+  kind: "wall" | "gate";
+  destroyed: boolean;
+}
+/** The Arrow Tower card stands beside the board, out of reach of melee units (p. 46). */
+export const ARROW_TOWER = "arrow_tower";
+export const TOWER_POS: Pos = { col: -9, row: -9 };
+
 /** A card effect resolved on the board outside of an attack (Spells, Abilities, Artifacts). */
 export type CardEffect =
   | { kind: "damage"; uid: string; amount: number }
@@ -88,6 +99,8 @@ export interface CombatState {
   round: number;
   units: CombatUnit[];
   obstacles: Pos[];
+  /** Walls and Gate of a siege (p. 46), absent otherwise. */
+  walls?: SiegeWall[];
   rng: RngState;
   phase: Phase;
   /** Initiative tie alternation (p. 43): the side that acts next within the current tie. */
@@ -118,6 +131,7 @@ export type CombatEvent =
   | { type: "end-activation"; uid: string }
   | { type: "effect"; side: Side; effect: CardEffect; source: string }
   | { type: "retreat" }
+  | { type: "wall-destroyed"; uid: string; col: number; kind: "wall" | "gate" }
   | { type: "over"; winner: Side | null };
 
 export type CombatAction =
@@ -130,7 +144,9 @@ export type CombatAction =
   /** A card resolved directly on the board; the adventure layer checks who may play it and when. */
   | { type: "effect"; side: Side; effect: CardEffect; source: string }
   | { type: "continue" }
-  | { type: "retreat" };
+  | { type: "retreat" }
+  /** Any adjacent unit, even a defending one, destroys a Wall or the Gate with its attack (p. 46). */
+  | { type: "attack-wall"; uid: string; col: number };
 
 export interface Placement {
   unitId: string;
@@ -144,4 +160,6 @@ export interface CombatSetup {
   obstacles?: Pos[];
   rng: RngState;
   options?: Partial<CombatOptions>;
+  /** Siege of a Town with a Citadel (p. 46): where the Gate stands, and whether the Arrow Tower joins the defender. */
+  siege?: { gateCol: number; tower: boolean };
 }

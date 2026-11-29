@@ -53,8 +53,11 @@ export function gainMp(state: AdventureState, hero: Hero, n: number) {
 /** Morale Tokens (p. 19). Necropolis ignores Morale. */
 export function changeMorale(state: AdventureState, p: Player, delta: 1 | -1) {
   if (p.faction === "necropolis") return;
-  if (delta > 0) p.morale = p.morale < 0 ? p.morale + 1 : 1;
-  else p.morale = p.morale > 0 ? 0 : Math.max(-2, p.morale - 1);
+  if (delta > 0) p.morale = p.morale < 0 ? 0 : 1;
+  else if (p.morale > 0) p.morale = 0;
+  else if (p.morale === 0) p.morale = -1;
+  // A second Negative Morale Token: discard your hand the next time you end your Turn instead (p. 19).
+  else p.moraleDiscard = true;
   log(state, { type: "morale", player: p.id, morale: p.morale });
 }
 

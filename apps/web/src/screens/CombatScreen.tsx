@@ -391,6 +391,8 @@ function describe(
       return t.ev.effect(sideLabel(e.side), e.source, n(e.effect.uid));
     case "retreat":
       return t.ev.retreat;
+    case "wall-destroyed":
+      return t.ev.wall(n(e.uid), e.kind === "gate");
     case "over":
       return t.ev.over;
     case "end-activation":

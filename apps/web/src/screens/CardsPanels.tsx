@@ -459,6 +459,8 @@ export function describeOp(op: Op, player: Player, t: Messages): ReactNode {
     }
     case "seq":
       return op.ops.map((o) => String(describeOp(o, player, t))).join(" + ");
+    case "enemy-discard":
+      return c.opEnemyDiscard(op.player.replace(/^p/, ""));
   }
 }
 

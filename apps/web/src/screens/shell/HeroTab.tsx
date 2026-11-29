@@ -36,6 +36,43 @@ function Pile({ title, hint, cards, empty }: { title: string; hint: string; card
 }
 
 /** Hero sheet, the hand in large cards, and the Deck / Discard / Removed piles (Heroes IV hero screen). */
+/** Spending the Positive Morale Token (p. 19). */
+function MoraleUse({ player, act }: { player: Player; act: (a: AdventureAction) => void }) {
+  const { t } = useI18n();
+  const m = t.shell.moraleUse;
+  const [sel, setSel] = useState<number[]>([]);
+  if (player.moraleDiscard && player.morale < 1) return <p className="small warn">{m.pending}</p>;
+  if (player.morale < 1) return null;
+  return (
+    <div className="panel morale-use">
+      <h3>🙂 {m.title}</h3>
+      {player.moraleDiscard && <p className="small warn">{m.pending}</p>}
+      <button className="btn small" onClick={() => act({ type: "morale", player: player.id, use: "draw" })}>
+        {m.draw}
+      </button>
+      <p className="small muted">{m.pick}</p>
+      <div className="morale-pick">
+        {player.hand.map((c, i) => (
+          <label key={i} className="small">
+            <input type="checkbox" checked={sel.includes(i)} onChange={() => setSel(sel.includes(i) ? sel.filter((x) => x !== i) : [...sel, i])} />{" "}
+            {cardInfo(c).name}
+          </label>
+        ))}
+      </div>
+      <button
+        className="btn small"
+        disabled={sel.length === 0}
+        onClick={() => {
+          act({ type: "morale", player: player.id, use: "cycle", discard: sel });
+          setSel([]);
+        }}
+      >
+        {m.cycle}
+      </button>
+    </div>
+  );
+}
+
 export function HeroTab({
   state,
   player,
@@ -90,6 +127,7 @@ export function HeroTab({
           </div>
         </div>
         {main && main.kind === "main" && <p className="small muted">{a.xp} : {main.experience}</p>}
+        {canAct && <MoraleUse player={player} act={act} />}
         <h3>{s.army}</h3>
         <div className="hero-army">
           {player.army.map((u, i) => (

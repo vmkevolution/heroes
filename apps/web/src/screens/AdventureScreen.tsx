@@ -12,6 +12,7 @@ import {
   discoverableTiles,
   fieldAt,
   getHero,
+  siegeDefenses,
   getPlayer,
   heroLevel,
   hexKey,
@@ -896,6 +897,7 @@ function CombatSetupBox({
     army.slice(0, 5).map((u, i) => ({ armyIndex: i, line: getVariant(u.unitId, u.variant).type === "ranged" ? "back" : "front" })),
   );
   const foe = ph.context.foe;
+  const [gateCol, setGateCol] = useState(1);
   const toggle = (i: number) => {
     const has = picks.find((p) => p.armyIndex === i);
     if (has) setPicks(picks.filter((p) => p.armyIndex !== i));
@@ -919,6 +921,11 @@ function CombatSetupBox({
             ))}
           </div>
         </>
+      )}
+      {foe.kind === "hero" && getHero(state, foe.heroId).kind === "secondary" && (
+        <button className="btn ghost" onClick={() => act({ type: "yield" })}>
+          {t.shell.setup.yield(playerName(getHero(state, foe.heroId).owner))}
+        </button>
       )}
       <p className="muted small">{t.shell.setup.hint}</p>
       <div className="setup-army">
@@ -964,7 +971,19 @@ function CombatSetupBox({
           </div>
         ))}
       </div>
-      <button className="btn primary" disabled={picks.length === 0} onClick={() => act({ type: "combat-setup", picks })}>
+      {ph.side === "defender" && siegeDefenses(state, ph.context) && (
+        <div className="gate-pick">
+          <span className="small">{t.shell.setup.gate}</span>
+          <div className="segmented">
+            {[0, 1, 2, 3].map((c) => (
+              <button key={c} className={gateCol === c ? "on" : ""} onClick={() => setGateCol(c)}>
+                {c + 1}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+      <button className="btn primary" disabled={picks.length === 0} onClick={() => act({ type: "combat-setup", picks, gateCol: ph.side === "defender" ? gateCol : undefined })}>
         {a.startFight}
       </button>
     </div>
@@ -1056,6 +1075,8 @@ function AdventureLog({
         return t.cards.ev.levelUp(playerName(e.player), e.level);
       case "draw":
         return t.cards.ev.draw(playerName(e.player), e.n);
+      case "discard":
+        return t.cards.ev.discard(playerName(e.player), e.n);
       case "gain-card":
         return t.cards.ev.gainCard(playerName(e.player), cardInfo(e.card).name);
       case "remove-card":

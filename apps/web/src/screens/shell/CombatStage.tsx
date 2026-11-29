@@ -11,10 +11,12 @@ import {
   isAdjacent,
   legalMoves,
   legalTargets,
+  legalWallTargets,
   playersToAct,
   sidePlayer,
   statsOf,
   totalMp,
+  wallProtects,
   type AdventureAction,
   type AdventureState,
   type CombatAction,
@@ -119,12 +121,18 @@ export function CombatStage({
   const mine = !!active && canControl(active.side);
   const moves = active && mine ? legalMoves(combat, active.uid) : [];
   const targets = active && mine ? legalTargets(combat, active.uid) : [];
-  const canSurrender = ctx.foe.kind !== "neutral" && active !== null;
+  const wallTargets = active && mine ? legalWallTargets(combat, active.uid) : [];
+  // No surrender when defending your own Faction Town (p. 46).
+  const ownTownSiege = ctx.foe.kind === "siege" && active?.side === "defender" && fieldAt(state, ctx.foe.hex)?.field.location === "town";
+  const canSurrender = ctx.foe.kind !== "neutral" && active !== null && !ownTownSiege;
   const doCombat = (action: CombatAction) => act({ type: "combat", action });
 
   const preview = (target: CombatUnit): Preview | null => {
     if (!active) return null;
-    const dealt = damageRange(active, target);
+    const raw = damageRange(active, target);
+    // Walls protect defenders behind them: 1 less damage (p. 47).
+    const cut = wallProtects(combat, active, target) ? 1 : 0;
+    const dealt: [number, number] = [Math.max(0, raw[0] - cut), Math.max(0, raw[1] - cut)];
     const ts = statsOf(target);
     const hpLeft = ts.hp - target.damage;
     const hpAfter: [number, number] = [Math.max(0, hpLeft - dealt[1]), Math.max(0, hpLeft - dealt[0])];
@@ -137,8 +145,10 @@ export function CombatStage({
 
   const onCell = (p: Pos) => {
     if (!active || !mine) return;
-    const occupant = combat.units.find((u) => u.pos.col === p.col && u.pos.row === p.row);
-    if (occupant && targets.includes(occupant.uid)) doCombat({ type: "attack", uid: active.uid, targetUid: occupant.uid });
+    // The Arrow Tower is drawn beside the board (p. 46).
+    const occupant = p.col >= 4 ? combat.units.find((u) => u.unitId === "arrow_tower") : combat.units.find((u) => u.pos.col === p.col && u.pos.row === p.row);
+    if (!occupant && p.row === 2 && wallTargets.includes(p.col)) doCombat({ type: "attack-wall", uid: active.uid, col: p.col });
+    else if (occupant && targets.includes(occupant.uid)) doCombat({ type: "attack", uid: active.uid, targetUid: occupant.uid });
     else if (!occupant && moves.some((m) => m.col === p.col && m.row === p.row)) doCombat({ type: "move", uid: active.uid, to: p });
   };
 
@@ -217,6 +227,7 @@ export function CombatStage({
             targets={targets}
             hoverUid={hoverUid}
             preview={(u) => preview(u)?.dealt ?? null}
+            wallTargets={wallTargets}
             onCell={onCell}
             onHover={setHoverUid}
           />

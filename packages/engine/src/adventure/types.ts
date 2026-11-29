@@ -71,8 +71,10 @@ export interface Player {
   army: ArmyUnit[];
   /** The Scenario's starting units, given back for free whenever the Unit Deck is empty (p. 44). */
   startingArmy: ArmyUnit[];
-  /** +1: a Positive Morale Token; −1 or −2: Negative Morale Tokens (p. 19). */
+  /** +1: the Positive Morale Token; −1: the Negative Morale Token (p. 19). */
   morale: number;
+  /** A second Negative Morale was gained: the hand is discarded when this player next ends a Turn (p. 19). */
+  moraleDiscard?: boolean;
   /** Far Map Tiles this player may place (p. 32). */
   tileSupply: string[];
   /** Faction Cubes taken from defeated enemies (p. 11). */
@@ -139,7 +141,9 @@ export type Op =
   | { op: "take"; card: string; from: "artifact-discard" | "own-discard" | "ability-deck"; cost?: number }
   | { op: "discard-top"; deck: DeckName }
   | { op: "remove"; handIndex: number; then?: "gold" | "experience" | "search-own-deck" | "market" | Op }
-  | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; cost?: number };
+  | { op: "stat"; stat: Statistic; empowered?: boolean; replaceHandIndex?: number; cost?: number }
+  /** Tavern (p. 79): the chosen enemy discards a random card from their hand. */
+  | { op: "enemy-discard"; player: PlayerId };
 
 export interface NeutralFoe {
   kind: "neutral";
@@ -174,6 +178,8 @@ export interface CombatContext {
   placements: Partial<Record<Side, Placement[]>>;
   /** Spells cast for their effect per Combat Round (p. 26), and extra allowance from cards. */
   spells?: Partial<Record<Side, { round: number; cast: number; limit: number; last: string | null }>>;
+  /** Siege: the column the defender put the Gate in (p. 46). */
+  gateCol?: number;
 }
 
 export type AdventurePhase =
@@ -267,6 +273,7 @@ export type AdventureEvent =
   | { type: "victory-condition"; player: PlayerId }
   | { type: "level-up"; player: PlayerId; level: number }
   | { type: "draw"; player: PlayerId; n: number }
+  | { type: "discard"; player: PlayerId; n: number }
   | { type: "gain-card"; player: PlayerId; card: string; source: string }
   | { type: "remove-card"; player: PlayerId; card: string }
   | { type: "play-card"; player: PlayerId; card: string; option: number; automated: boolean; empower: string[] }
@@ -287,9 +294,12 @@ export type AdventureAction =
   | { type: "settlement"; resource: Resource }
   | { type: "settlement-reinforce"; armyIndex: number }
   | { type: "siege"; defend: boolean }
-  | { type: "combat-setup"; picks: { armyIndex: number; line: "back" | "front" }[] }
+  /** `gateCol`: where a defender with a Citadel puts the Gate among the Walls (p. 46). */
+  | { type: "combat-setup"; picks: { armyIndex: number; line: "back" | "front" }[]; gateCol?: number }
   | { type: "combat"; action: import("../combat/types.ts").CombatAction }
   | { type: "surrender"; side: Side }
+  /** A Secondary Hero being attacked is defeated at once instead of fighting (p. 40, 44). */
+  | { type: "yield" }
   | { type: "end-turn" }
   /** Start of Turn hand refresh: the hand indexes to discard. */
   | { type: "refresh"; discard: number[] }
@@ -310,16 +320,25 @@ export type AdventureAction =
     }
   /** Discards a card from hand with no effect (cards that tell you to discard, p. 22). */
   | { type: "discard-card"; player: PlayerId; handIndex: number }
-  | { type: "build"; slot: BuildingSlot }
+  /**
+   * Town Actions (p. 18) may be used during any player's Turn, and in reaction to a Combat being
+   * announced; `player` is who acts (defaults to the current player).
+   */
+  | { type: "build"; slot: BuildingSlot; player?: PlayerId }
   /** One use of the Population Token: any number of recruits and reinforcements (p. 36). */
-  | { type: "recruit"; recruit: string[]; reinforce: number[] }
-  | { type: "hire-hero"; at: Hex }
-  | { type: "spell-book" }
+  | { type: "recruit"; recruit: string[]; reinforce: number[]; player?: PlayerId }
+  | { type: "hire-hero"; at: Hex; player?: PlayerId }
+  | { type: "spell-book"; player?: PlayerId }
   | { type: "trade"; sell: Resource; buy: Resource; times: number }
   /** A Scenario victory condition the engine does not check, met by `player` (game ends with the Round, p. 11). */
   | { type: "declare-victory"; player: PlayerId }
   /** AI Hero moves and AI cards (p. 49–50): only the engine sends these. */
   | { type: "ai-move"; heroId: string; to: Hex }
   | { type: "ai-card" }
+  /**
+   * Spends the Positive Morale Token (p. 19): draw a card, or discard the listed hand cards and
+   * draw that many. (Rerolling a die is not offered: the engine rolls dice at once.)
+   */
+  | { type: "morale"; player: PlayerId; use: "draw" | "cycle"; discard?: number[] }
   /** Hand-resolved card effects: players apply what the card says (honour system). */
   | { type: "adjust"; player: PlayerId; resources?: Partial<Resources>; mp?: number; draw?: number; morale?: 1 | -1 };

@@ -5,7 +5,7 @@ import {
   canAfford,
   canReinforce,
   canUseSpellBook,
-  currentPlayer,
+  canUseTownActions,
   HIRE_COST,
   hireSpots,
   recruitable,
@@ -98,7 +98,8 @@ export function TownTab({ state, player, act, error }: { state: AdventureState; 
   const c = t.cards;
   const w = t.shell.town;
   const town = getTown(player.faction);
-  const myTurn = currentPlayer(state).id === player.id && state.phase.type === "turn";
+  // Town Actions work during any player's Turn (p. 18).
+  const myTurn = canUseTownActions(state, player.id);
   const canBuild = buildable(player);
   const built = player.town.buildings;
   const board = BOARD[player.faction] ?? DEFAULT_BOARD;
@@ -190,7 +191,7 @@ export function TownTab({ state, player, act, error }: { state: AdventureState; 
               <button
                 className="btn primary"
                 disabled={!myTurn || !canUseSpellBook(state, player) || player.resources.gold < town.spellBookCost}
-                onClick={() => act({ type: "spell-book" })}
+                onClick={() => act({ type: "spell-book", player: player.id })}
               >
                 {c.spellBook(town.spellBookCost)}
               </button>
@@ -253,7 +254,7 @@ export function TownTab({ state, player, act, error }: { state: AdventureState; 
           <p className="muted small">{PREREQUISITE[sel] ? w.needsFirst(c.buildings[PREREQUISITE[sel]!]) : w.noPrereq}</p>
         </div>
         <div className="grow" />
-        <button className="btn primary big" disabled={st.cls !== "ready"} onClick={() => act({ type: "build", slot: sel })}>
+        <button className="btn primary big" disabled={st.cls !== "ready"} onClick={() => act({ type: "build", slot: sel, player: player.id })}>
           {built.includes(sel) ? w.alreadyBuilt : c.build}
         </button>
         {st.why && <p className="why center">{st.why}</p>}
@@ -348,7 +349,7 @@ function RecruitPanel({ state, player, act, myTurn }: { state: AdventureState; p
           className="btn primary"
           disabled={empty || !!why}
           onClick={() => {
-            act({ type: "recruit", recruit: recruits, reinforce });
+            act({ type: "recruit", recruit: recruits, reinforce, player: player.id });
             setRecruits([]);
             setReinforce([]);
           }}
@@ -383,7 +384,7 @@ function HirePanel({ state, player, act, myTurn }: { state: AdventureState; play
       <p className="grow">{w.hireText(HIRE_COST)}</p>
       <div className="buttons">
         {(spots.length ? spots : [null]).map((h, i) => (
-          <button key={i} className="btn primary" disabled={!!why || !h} onClick={() => h && act({ type: "hire-hero", at: h })}>
+          <button key={i} className="btn primary" disabled={!!why || !h} onClick={() => h && act({ type: "hire-hero", at: h, player: player.id })}>
             {t.cards.hire(HIRE_COST)}
             {spots.length > 1 ? ` #${i + 1}` : ""}
           </button>

@@ -45,6 +45,8 @@ export interface CombatBoardProps {
   hoverUid: string | null;
   /** Damage range shown on each attackable unit. */
   preview: (target: CombatUnit) => [number, number] | null;
+  /** Columns of the Walls or Gate the active unit may destroy (siege, p. 46). */
+  wallTargets?: number[];
   onCell: (p: Pos) => void;
   onHover: (uid: string | null) => void;
 }
@@ -129,6 +131,39 @@ function Cell({ p, kind, onCell }: { p: Pos; kind: "move" | "target" | "active" 
         <shapeGeometry args={[hole] as never} />
         <meshBasicMaterial color={edge} transparent opacity={kind.startsWith("zone") || kind === "mid" ? 0.45 : 0.95} depthWrite={false} toneMapped={false} />
       </mesh>
+    </group>
+  );
+}
+
+/** The board spot of the Arrow Tower, beside the defender's lines (p. 46). */
+export const TOWER_SPOT: Pos = { col: COLS + 0.2, row: 3.5 };
+
+/** Siege Wall (stone) or Gate (wood) across the middle row (p. 46). */
+function WallPiece({ p, gate, target, onCell }: { p: Pos; gate: boolean; target: boolean; onCell: (p: Pos) => void }) {
+  const [x, z] = cellToWorld(p);
+  const click = (e: ThreeEvent<MouseEvent>) => {
+    e.stopPropagation();
+    onCell(p);
+  };
+  return (
+    <group position={[x, 0, z]}>
+      <mesh position={[0, gate ? 0.32 : 0.42, 0]} onClick={click}>
+        <boxGeometry args={[CW * 0.96, gate ? 0.64 : 0.84, 0.32]} />
+        <meshStandardMaterial color={target ? "#c46a4e" : gate ? "#7a5530" : "#8d8676"} roughness={0.85} flatShading />
+      </mesh>
+      {!gate &&
+        [-0.45, 0, 0.45].map((dx) => (
+          <mesh key={dx} position={[dx, 0.94, 0]} onClick={click}>
+            <boxGeometry args={[0.26, 0.2, 0.34]} />
+            <meshStandardMaterial color={target ? "#c46a4e" : "#8d8676"} roughness={0.85} flatShading />
+          </mesh>
+        ))}
+      {gate && (
+        <mesh position={[0, 0.34, 0.17]}>
+          <boxGeometry args={[0.08, 0.6, 0.02]} />
+          <meshStandardMaterial color="#3d2a17" />
+        </mesh>
+      )}
     </group>
   );
 }
@@ -248,6 +283,8 @@ function UnitStandee({
 /** The 3D combat board: terrain of the map tile, 4 × 5 cells, units as card standees. */
 export function CombatBoard3D(props: CombatBoardProps) {
   const { combat, ground, sideColor, activeUid, moves, targets, hoverUid, preview, onCell, onHover } = props;
+  const wallTargets = props.wallTargets ?? [];
+  const standing = (combat.walls ?? []).filter((w) => !w.destroyed);
   const cells: { p: Pos; kind: Parameters<typeof Cell>[0]["kind"] }[] = [];
   const active = combat.units.find((u) => u.uid === activeUid);
   for (let row = 0; row < ROWS; row++)
@@ -260,6 +297,8 @@ export function CombatBoard3D(props: CombatBoardProps) {
           ? "target"
           : !unit && moves.some((m) => samePos(m, p))
             ? "move"
+            : row === 2 && wallTargets.includes(col) && standing.some((w) => w.col === col)
+              ? "target"
             : row === 2
               ? "mid"
               : row < 2
@@ -281,9 +320,13 @@ export function CombatBoard3D(props: CombatBoardProps) {
       {combat.obstacles.map((p, i) => (
         <Rock key={i} p={p} />
       ))}
+      {standing.map((w) => (
+        <WallPiece key={w.col} p={{ col: w.col, row: 2 }} gate={w.kind === "gate"} target={wallTargets.includes(w.col)} onCell={onCell} />
+      ))}
       <Suspense fallback={null}>
         {[...combat.units]
           .sort((a, b) => b.pos.row - a.pos.row)
+          .map((u) => (u.unitId === "arrow_tower" ? { ...u, pos: TOWER_SPOT } : u))
           .map((u) => (
             <UnitStandee
               key={u.uid}

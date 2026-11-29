@@ -27,6 +27,8 @@ export {
   totalMp,
   AUTOMATED_ASTROLOGERS,
   canReinforceAtSettlement,
+  sharesField,
+  siegeDefenses,
   type FieldInfo,
 } from "./adventure/engine.ts";
 export * from "./adventure/cards.ts";
@@ -43,6 +45,7 @@ export {
   canAfford,
   canReinforce,
   canUseSpellBook,
+  canUseTownActions,
   HIRE_COST,
   hireSpots,
   recruitable,
